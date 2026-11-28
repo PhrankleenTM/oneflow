@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const { query, withTransaction } = require("../db");
 const { requireAuth, requireRole } = require("../middleware/auth");
-const { writeAudit, recordStatus } = require("../utils/audit");
+const { logAudit, recordStatus } = require("../utils/audit");
 const { nextDocumentNumber } = require("../utils/documents");
 const { postMovement, roundQty } = require("../services/stock");
 
@@ -23,7 +23,7 @@ router.post('/suppliers', requireAuth, requireRole('Admin','Manager'), async (re
   const b=req.body||{}; if(!String(b.name||'').trim()) throw bad('Supplier name required');
   const r=await query(`INSERT INTO suppliers (company_id,name,contact_name,email,phone,address,payment_terms,tax_id,is_active)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[req.auth.companyId,String(b.name).trim(),b.contactName||'',b.email||'',b.phone||'',b.address||'',b.paymentTerms||'Due on receipt',b.taxId||'',b.isActive!==false]);
-  await writeAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'supplier',entityId:r.rows[0].id,action:'create',newValues:r.rows[0],ip:req.ip});
+  await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'supplier',entityId:r.rows[0].id,action:'create',newValues:r.rows[0],ipAddress:req.ip});
   res.status(201).json({supplier:r.rows[0]});
 }catch(e){next(e);}});
 
@@ -59,7 +59,7 @@ router.post('/orders', requireAuth, requireRole('Admin','Manager'), async (req,r
     await recordStatus({client:c,companyId:req.auth.companyId,entityType:'purchase_order',entityId:po.rows[0].id,fromStatus:null,toStatus:'Draft',userId:req.auth.userId});
     return loadPO(c,req.auth.companyId,po.rows[0].id);
   });
-  await writeAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'purchase_order',entityId:result.id,action:'create',newValues:{status:result.status,total_cents:result.total_cents},ip:req.ip});
+  await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'purchase_order',entityId:result.id,action:'create',newValues:{status:result.status,total_cents:result.total_cents},ipAddress:req.ip});
   res.status(201).json({order:result});
 }catch(e){next(e);}});
 
@@ -100,7 +100,7 @@ router.post('/orders/:id/receive', requireAuth, requireRole('Admin','Manager','I
     if(newStatus!==updated.status){ await c.query('UPDATE purchase_orders SET status=$1,updated_at=NOW() WHERE id=$2',[newStatus,updated.id]); await recordStatus({client:c,companyId:req.auth.companyId,entityType:'purchase_order',entityId:updated.id,fromStatus:updated.status,toStatus:newStatus,userId:req.auth.userId}); }
     return {order:await loadPO(c,req.auth.companyId,po.id), receipt:grn.rows[0]};
   });
-  await writeAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'goods_receipt',entityId:result.receipt.id,action:'create',newValues:{po_id:result.order.id},ip:req.ip});
+    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'goods_receipt',entityId:result.receipt.id,action:'create',newValues:{po_id:result.order.id},ipAddress:req.ip});
   res.status(201).json(result);
 }catch(e){next(e);}});
 
