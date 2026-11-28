@@ -249,12 +249,14 @@ function customerPicker(customers, inputId, hiddenId, boxId, newWrapId, detailsI
       +'<div id="'+newWrapId+'" class="form-grid full" style="display:none;margin-top:-4px">'+wrap(newWrapId+'-name','Customer name')+wrap(newWrapId+'-email','Email')+wrap(newWrapId+'-phone','Phone')+wrap(newWrapId+'-terms','Payment terms','Due on receipt')+'</div>',
     bind(){
       const inp=$(inputId), hid=$(hiddenId), box=$(boxId);
+      const pick=v=>{ if(v==='__new__'){ hid.value=''; fillDetails(null); showNew(true,inp.value.trim()); box.style.display='none'; return; } const c=list.find(x=>String(x.id)===String(v)); hid.value=v; inp.value=c?c.name:''; showNew(false); fillDetails(c||null); box.style.display='none'; };
       const render=q=>{ const ql=(q||'').toLowerCase().trim(); const matches=list.filter(c=>!ql||String(c.name||'').toLowerCase().includes(ql)).slice(0,8);
         box.innerHTML=matches.map(c=>'<button type="button" class="nav-item" style="width:100%;justify-content:flex-start" data-pick-cust="'+c.id+'">'+esc(c.name)+'</button>').join('')
           +'<button type="button" class="nav-item" style="width:100%;justify-content:flex-start" data-pick-cust="__new__">'+icon('plus')+'<span>Add new customer'+(ql?': '+esc(q):'')+'</span></button>';
         box.style.display='block'; icons();
-        box.querySelectorAll('[data-pick-cust]').forEach(b=>{ b.onmousedown=e=>e.preventDefault(); b.onclick=()=>{ const v=b.dataset.pickCust; if(v==='__new__'){ hid.value=''; fillDetails(null); showNew(true,inp.value.trim()); box.style.display='none'; return; } const c=list.find(x=>String(x.id)===String(v)); hid.value=v; inp.value=c?c.name:''; showNew(false); fillDetails(c||null); box.style.display='none'; }; });
       };
+      box.onmousedown=e=>{ if(e.target.closest('[data-pick-cust]')) e.preventDefault(); };
+      box.onclick=e=>{ const b=e.target.closest('[data-pick-cust]'); if(b) pick(b.dataset.pickCust); };
       inp.onfocus=()=>render(inp.value); inp.oninput=()=>{ hid.value=''; fillDetails(null); showNew(false); render(inp.value); }; inp.onblur=()=>setTimeout(()=>{ if(box) box.style.display='none'; },220);
     },
     async resolve(){
