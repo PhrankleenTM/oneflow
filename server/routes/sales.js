@@ -189,7 +189,7 @@ router.post('/quotes/:id/convert', requireAuth, requireRole('Admin','Manager','S
 }catch(e){next(e);}});
 
 router.get('/orders', requireAuth, async (req,res,next)=>{ try{
-  const r=await query(`SELECT so.*, c.name customer_name, w.name warehouse_name FROM sales_orders so JOIN customers c ON c.id=so.customer_id LEFT JOIN warehouses w ON w.id=so.warehouse_id WHERE so.company_id=$1 ORDER BY so.created_at DESC, so.id DESC LIMIT 200`,[req.auth.companyId]); res.json({orders:r.rows});
+  const r=await query(`SELECT so.*, c.name customer_name, w.name warehouse_name FROM sales_orders so JOIN customers c ON c.id=so.customer_id LEFT JOIN warehouses w ON w.id=so.warehouse_id WHERE so.company_id=$1 AND so.status!='Quotation' ORDER BY so.created_at DESC, so.id DESC LIMIT 200`,[req.auth.companyId]); res.json({orders:r.rows});
 }catch(e){next(e);}});
 router.get('/orders/:id', requireAuth, async (req,res,next)=>{ try{
   const id=Number(req.params.id); if(!id) throw bad('Invalid order id');
