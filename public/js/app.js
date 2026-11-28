@@ -244,7 +244,7 @@ function customerPicker(customers, inputId, hiddenId, boxId, newWrapId, detailsI
   const fillDetails=c=>{ if(!detailsId) return; const m={email:'email',phone:'phone',billing:'billing_address',shipping:'shipping_address',terms:'payment_terms'}; Object.entries(m).forEach(([k,src])=>{ const el=$(detailsId+'-'+k); if(el) el.value=c?.[src]||''; }); const wrapEl=$(detailsId); if(wrapEl) wrapEl.style.display=c?'grid':'none'; };
   const showNew=(show,name)=>{ const nw=$(newWrapId), ni=$(newWrapId+'-name'); if(!nw) return; nw.style.display=show?'grid':'none'; if(ni){ ni.required=!!show; if(name && !ni.value) ni.value=name; } if(show) fillDetails(null); if(!show){ ['email','phone','terms'].forEach(k=>{const el=$(newWrapId+'-'+k); if(el) el.value=k==='terms'?'Due on receipt':'';}); if(ni) ni.value=''; } };
   return {
-    html:'<div class="field full" style="position:relative"><span>Customer</span><input id="'+inputId+'" autocomplete="off" placeholder="Search existing or type new customer name" required><input type="hidden" id="'+hiddenId+'"><div id="'+boxId+'" class="panel" style="display:none;position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:220px;overflow:auto;padding:6px"></div></div>'
+    html:'<div class="field full"><span>Customer</span><input id="'+inputId+'" autocomplete="off" placeholder="Search existing or type new customer name" required><input type="hidden" id="'+hiddenId+'"><div id="'+boxId+'" class="panel" style="display:none;margin-top:4px;max-height:220px;overflow:auto;padding:6px;width:100%"></div></div>'
       +(detailsId?'<div id="'+detailsId+'" class="form-grid full" style="display:none;margin-top:-4px">'+detail('Email',detailsId+'-email')+detail('Phone',detailsId+'-phone')+detail('Payment terms',detailsId+'-terms')+detail('Billing address',detailsId+'-billing')+detail('Shipping address',detailsId+'-shipping')+'</div>':'')
       +'<div id="'+newWrapId+'" class="form-grid full" style="display:none;margin-top:-4px">'+wrap(newWrapId+'-name','Customer name')+wrap(newWrapId+'-email','Email')+wrap(newWrapId+'-phone','Phone')+wrap(newWrapId+'-terms','Payment terms','Due on receipt')+'</div>',
     bind(){
@@ -253,9 +253,9 @@ function customerPicker(customers, inputId, hiddenId, boxId, newWrapId, detailsI
         box.innerHTML=matches.map(c=>'<button type="button" class="nav-item" style="width:100%;justify-content:flex-start" data-pick-cust="'+c.id+'">'+esc(c.name)+'</button>').join('')
           +'<button type="button" class="nav-item" style="width:100%;justify-content:flex-start" data-pick-cust="__new__">'+icon('plus')+'<span>Add new customer'+(ql?': '+esc(q):'')+'</span></button>';
         box.style.display='block'; icons();
-        box.querySelectorAll('[data-pick-cust]').forEach(b=>b.onclick=()=>{ const v=b.dataset.pickCust; if(v==='__new__'){ hid.value=''; fillDetails(null); showNew(true,inp.value.trim()); box.style.display='none'; return; } const c=list.find(x=>String(x.id)===String(v)); hid.value=v; inp.value=c?c.name:''; showNew(false); fillDetails(c||null); box.style.display='none'; });
+        box.querySelectorAll('[data-pick-cust]').forEach(b=>{ b.onmousedown=e=>e.preventDefault(); b.onclick=()=>{ const v=b.dataset.pickCust; if(v==='__new__'){ hid.value=''; fillDetails(null); showNew(true,inp.value.trim()); box.style.display='none'; return; } const c=list.find(x=>String(x.id)===String(v)); hid.value=v; inp.value=c?c.name:''; showNew(false); fillDetails(c||null); box.style.display='none'; }; });
       };
-      inp.onfocus=()=>render(inp.value); inp.oninput=()=>{ hid.value=''; fillDetails(null); showNew(false); render(inp.value); }; inp.onblur=()=>setTimeout(()=>{ if(box) box.style.display='none'; },160);
+      inp.onfocus=()=>render(inp.value); inp.oninput=()=>{ hid.value=''; fillDetails(null); showNew(false); render(inp.value); }; inp.onblur=()=>setTimeout(()=>{ if(box) box.style.display='none'; },220);
     },
     async resolve(){
       const hid=$(hiddenId), inp=$(inputId); if(hid.value) return Number(hid.value);
