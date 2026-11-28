@@ -189,7 +189,10 @@ router.post('/quotes/:id/convert', requireAuth, requireRole('Admin','Manager','S
 }catch(e){next(e);}});
 
 router.get('/orders', requireAuth, async (req,res,next)=>{ try{
-  const r=await query(`SELECT so.*, c.name customer_name, w.name warehouse_name FROM sales_orders so JOIN customers c ON c.id=so.customer_id LEFT JOIN warehouses w ON w.id=so.warehouse_id WHERE so.company_id=$1 AND so.status!='Quotation' ORDER BY so.created_at DESC, so.id DESC LIMIT 200`,[req.auth.companyId]); res.json({orders:r.rows});
+  const r=await query(`SELECT so.*, c.name customer_name, w.name warehouse_name,
+    EXISTS(SELECT 1 FROM sales_invoices si WHERE si.company_id=so.company_id AND si.sales_order_id=so.id) has_invoice
+    FROM sales_orders so JOIN customers c ON c.id=so.customer_id LEFT JOIN warehouses w ON w.id=so.warehouse_id
+    WHERE so.company_id=$1 AND so.status!='Quotation' ORDER BY so.created_at DESC, so.id DESC LIMIT 200`,[req.auth.companyId]); res.json({orders:r.rows});
 }catch(e){next(e);}});
 router.get('/orders/:id', requireAuth, async (req,res,next)=>{ try{
   const id=Number(req.params.id); if(!id) throw bad('Invalid order id');
@@ -422,7 +425,10 @@ router.post('/invoices', requireAuth, requireRole('Admin','Manager','Finance'), 
   const b=req.body||{}; const orderId=Number(b.salesOrderId);
   const out=await withTransaction(async c=>{
     let customerId=Number(b.customerId), lines=[], so=null;
-    if(orderId){ so=await loadOrder(c,req.auth.companyId,orderId); customerId=so.customer_id;
+    if(orderId){
+      const existing=await c.query('SELECT id,invoice_number FROM sales_invoices WHERE company_id=$1 AND sales_order_id=$2 LIMIT 1',[req.auth.companyId,orderId]);
+      if(existing.rowCount) throw bad('Invoice already exists for this sales order',409);
+      so=await loadOrder(c,req.auth.companyId,orderId); customerId=so.customer_id;
       for(const l of so.lines){ const remain=roundQty(Number(l.delivered_qty)-Number(l.invoiced_qty)); if(remain<=0) continue; lines.push({productId:l.product_id,description:l.description,qty:remain,unit:money(l.unit_price_cents),discPct:num(l.discount_percent),taxPct:num(l.tax_percent),lineSubtotal:money(remain*money(l.unit_price_cents)),lineDiscount:0,lineTax:0,lineTotal:money(remain*money(l.unit_price_cents)),solId:l.id}); }
       lines=calcLines(lines.map(l=>({productId:l.productId,description:l.description,quantity:l.qty,unitPriceCents:l.unit,discountPercent:l.discPct,taxPercent:l.taxPct}))).lines;
       for(let i=0;i<lines.length;i++) lines[i].solId=so.lines.filter(x=>roundQty(Number(x.delivered_qty)-Number(x.invoiced_qty))>0)[i]?.id;
