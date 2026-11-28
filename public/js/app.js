@@ -116,7 +116,7 @@ async function boot(){
     await refreshCompany();
     $('login-view').classList.add('hidden'); $('shell-view').classList.remove('hidden');
     $('user-name').textContent=S.user.fullName; $('user-role').textContent=S.user.role; $('user-avatar').textContent=(S.user.fullName||'U').slice(0,1).toUpperCase();
-    await routeTo('dashboard');
+    const r=parseHash(); if(r.name==='module') routeTo('module',{module:r.module,tab:r.tab}); else if(r.name==='settings') routeTo('settings',r.tab); else routeTo('dashboard');
   }catch{ API.setToken(null); $('login-view').classList.remove('hidden'); icons(); }
   finally{ pageLoading(false); }
 }
@@ -136,10 +136,28 @@ function bind(){
   document.addEventListener('click',e=>{ if(!menu.contains(e.target)){ dd.classList.add('hidden'); btn.setAttribute('aria-expanded','false'); } });
   dd.querySelectorAll('[data-settings]').forEach(b=>b.onclick=()=>{ dd.classList.add('hidden'); routeTo('settings',b.dataset.settings); });
   document.addEventListener('click',e=>{ const dl=e.target.closest('[data-dl]'); if(!dl) return; e.preventDefault(); e.stopPropagation(); downloadDoc(dl.dataset.dl, dl.dataset.dlname); });
+  window.addEventListener('hashchange',()=>{ if(!API.getToken()||$('shell-view').classList.contains('hidden')) return; const r=parseHash(); if(r.name==='module') routeTo('module',{module:r.module,tab:r.tab},{fromHash:true}); else if(r.name==='settings') routeTo('settings',r.tab,{fromHash:true}); else routeTo('dashboard',null,{fromHash:true}); });
 }
 
-function routeTo(name,arg){
-  S.route={name,module:name==='module'?arg.module:null,tab:name==='module'?arg.tab:name==='settings'?arg:null};
+function routeHash(r){
+  if(!r||r.name==='dashboard') return '#dashboard';
+  if(r.name==='module') return '#module/'+encodeURIComponent(r.module||'')+'/'+encodeURIComponent(r.tab||'');
+  if(r.name==='settings') return '#settings/'+encodeURIComponent(r.tab||'company');
+  return '#dashboard';
+}
+function parseHash(){
+  const h=(location.hash||'').replace(/^#/,'');
+  if(!h || h==='dashboard') return {name:'dashboard'};
+  const p=h.split('/').map(x=>{ try{return decodeURIComponent(x)}catch{return x} });
+  if(p[0]==='module'&&p[1]){ const m=getModule(p[1]); if(m) return {name:'module',module:p[1],tab:p[2]&&m.tabs.find(t=>t.key===p[2])?p[2]:m.tabs[0].key}; }
+  if(p[0]==='settings'){ const tab=['company','users','roles','audit'].includes(p[1])?p[1]:'company'; return {name:'settings',tab}; }
+  return {name:'dashboard'};
+}
+function routeTo(name,arg,opts={}){
+  const next={name,module:name==='module'?arg?.module:null,tab:name==='module'?arg?.tab:name==='settings'?arg:null};
+  S.route=next;
+  const hash=routeHash(next);
+  if(!opts.fromHash && location.hash!==hash) location.hash=hash;
   ['dashboard-view','module-view','settings-view'].forEach(id=>$(id).classList.add('hidden'));
   if(name==='dashboard'){ $('dashboard-view').classList.remove('hidden'); renderDashboard(); }
   if(name==='module'){ $('module-view').classList.remove('hidden'); renderModule(arg.module,arg.tab); }
