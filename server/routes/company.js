@@ -8,8 +8,10 @@ const { cleanString } = require('../utils/validate');
 const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
-const uploadDir = path.resolve(process.env.UPLOAD_DIR || 'uploads');
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+const defaultUploadDir = process.env.VERCEL ? '/tmp/uploads' : 'uploads';
+const uploadDir = path.resolve(process.env.UPLOAD_DIR || defaultUploadDir);
+try { if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true }); }
+catch (_) { const fallback = '/tmp/uploads'; if (uploadDir !== fallback) { try { fs.mkdirSync(fallback, { recursive: true }); } catch {} } }
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
