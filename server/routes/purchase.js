@@ -21,8 +21,15 @@ async function loadPO(client, companyId, id){
 router.get('/suppliers', requireAuth, async (req,res,next)=>{ try{ const r=await query('SELECT * FROM suppliers WHERE company_id=$1 ORDER BY name',[req.auth.companyId]); res.json({suppliers:r.rows}); }catch(e){next(e);} });
 router.post('/suppliers', requireAuth, requireRole('Admin','Manager'), async (req,res,next)=>{ try{
   const b=req.body||{}; if(!String(b.name||'').trim()) throw bad('Supplier name required');
+  const name=String(b.name||'').trim(), email=String(b.email||'').trim().toLowerCase(), phone=String(b.phone||'').replace(/\s+/g,'').trim();
+  const dup=await query(`SELECT id,name,email,phone FROM suppliers WHERE company_id=$1 AND (
+    lower(name)=lower($2)
+    OR ($3<>'' AND lower(email)= $3)
+    OR ($4<>'' AND regexp_replace(coalesce(phone,''),'\\s+','','g')=$4)
+  ) LIMIT 1`,[req.auth.companyId,name,email,phone]);
+  if(dup.rows[0]) throw bad('Supplier with same name, email, or phone already exists',409);
   const r=await query(`INSERT INTO suppliers (company_id,name,contact_name,email,phone,address,payment_terms,tax_id,is_active)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[req.auth.companyId,String(b.name).trim(),b.contactName||'',b.email||'',b.phone||'',b.address||'',b.paymentTerms||'Due on receipt',b.taxId||'',b.isActive!==false]);
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[req.auth.companyId,name,b.contactName||'',String(b.email||'').trim(),String(b.phone||'').trim(),b.address||'',b.paymentTerms||'Due on receipt',b.taxId||'',b.isActive!==false]);
   await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'supplier',entityId:r.rows[0].id,action:'create',newValues:r.rows[0],ipAddress:req.ip});
   res.status(201).json({supplier:r.rows[0]});
 }catch(e){next(e);}});

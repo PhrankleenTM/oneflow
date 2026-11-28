@@ -44,8 +44,15 @@ router.get('/summary', requireAuth, async (req,res,next)=>{ try{
 router.get('/customers', requireAuth, async (req,res,next)=>{ try{ const r=await query('SELECT * FROM customers WHERE company_id=$1 ORDER BY name',[req.auth.companyId]); res.json({customers:r.rows}); }catch(e){next(e);} });
 router.post('/customers', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
   const b=req.body||{}; if(!String(b.name||'').trim()) throw bad('Name required');
+  const name=String(b.name||'').trim(), email=String(b.email||'').trim().toLowerCase(), phone=String(b.phone||'').replace(/\s+/g,'').trim();
+  const dup=await query(`SELECT id,name,email,phone FROM customers WHERE company_id=$1 AND deleted_at IS NULL AND (
+    lower(name)=lower($2)
+    OR ($3<>'' AND lower(email)=$3)
+    OR ($4<>'' AND regexp_replace(coalesce(phone,''),'\\s+','','g')=$4)
+  ) LIMIT 1`,[req.auth.companyId,name,email,phone]);
+  if(dup.rows[0]) throw bad('Customer with same name, email, or phone already exists',409);
   const r=await query(`INSERT INTO customers (company_id,name,email,phone,billing_address,shipping_address,payment_terms,credit_limit_cents,is_active)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[req.auth.companyId,String(b.name).trim(),b.email||'',b.phone||'',b.billingAddress||b.address||'',b.shippingAddress||'',b.paymentTerms||'Due on receipt',money(b.creditLimitCents),b.isActive!==false]);
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[req.auth.companyId,name,String(b.email||'').trim(),String(b.phone||'').trim(),b.billingAddress||b.address||'',b.shippingAddress||'',b.paymentTerms||'Due on receipt',money(b.creditLimitCents),b.isActive!==false]);
   res.status(201).json({customer:r.rows[0]});
 }catch(e){next(e);}});
 router.put('/customers/:id', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
