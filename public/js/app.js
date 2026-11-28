@@ -480,9 +480,9 @@ function parseCsv(text){
   if(field.length||row.length){ pushField(); pushRow(); }
   if(!rows.length) return [];
   const headers=rows[0].map(h=>String(h||'').trim().toLowerCase());
-  const idx={sku:headers.indexOf('sku'),name:headers.indexOf('name'),category:headers.indexOf('category'),quantity:headers.indexOf('quantity')};
+  const idx={sku:headers.indexOf('sku'),name:headers.indexOf('name'),category:headers.indexOf('category'),quantity:headers.indexOf('quantity'),unit_cost:headers.indexOf('unit_cost')};
   return rows.slice(1).filter(r=>r.some(c=>String(c||'').trim()!=='')).map(r=>({
-    sku:String(r[idx.sku]??'').trim(), name:String(r[idx.name]??'').trim(), category:String(r[idx.category]??'').trim(), quantity:String(r[idx.quantity]??'').trim()
+    sku:String(r[idx.sku]??'').trim(), name:String(r[idx.name]??'').trim(), category:String(r[idx.category]??'').trim(), quantity:String(r[idx.quantity]??'').trim(), unit_cost:idx.unit_cost>=0?String(r[idx.unit_cost]??'').trim():undefined
   }));
 }
 async function invWarehouses(c){
