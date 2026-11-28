@@ -4,7 +4,15 @@ const S={user:null,company:null,route:{name:'dashboard',module:null,tab:null},ca
 const fmtMoney=(c,cur=S.company?.currency||'USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency:cur}).format((Number(c)||0)/100);
 function moneyToCents(v){ const n=Number(String(v??'').replace(/,/g,'').replace(/[^0-9.-]/g,'')); return Number.isFinite(n)?Math.round(n*100):0; }
 function fmtMoneyInput(v){ const raw=typeof v==='number'?v:Number(String(v??'').replace(/,/g,'').replace(/[^0-9.-]/g,'')); if(!Number.isFinite(raw)) return ''; const neg=raw<0?'-':''; const abs=Math.abs(raw); const parts=abs.toFixed(2).split('.'); parts[0]=parts[0].replace(/\B(?=(\d{3})+(?!\d))/g,','); return neg+(parts[1]==='00'?parts[0]:parts.join('.')); }
-function bindMoneyInputs(root=document){ root.querySelectorAll('input[data-money]').forEach(inp=>{ const format=()=>{ const raw=String(inp.value||'').trim(); if(!raw){ inp.value=''; return; } const n=Number(raw.replace(/,/g,'').replace(/[^0-9.-]/g,'')); if(Number.isFinite(n)) inp.value=fmtMoneyInput(n); }; inp.addEventListener('focus',()=>{ inp.value=String(inp.value||'').replace(/,/g,''); try{ inp.select(); }catch{} }); inp.addEventListener('blur',format); inp.addEventListener('change',format); format(); }); }
+function bindMoneyInputs(root=document){ root.querySelectorAll('input[data-money]').forEach(inp=>{ if(inp.dataset.moneyBound) return; inp.dataset.moneyBound='1';
+  const formatLive=()=>{ const cur=String(inp.value||''); const cleaned=cur.replace(/[^0-9.]/g,''); const parts=cleaned.split('.'); const intRaw=parts[0].replace(/^0+(?=\d)/,''); const intFmt=intRaw.replace(/\B(?=(\d{3})+(?!\d))/g,','); const dec=parts.length>1?'.'+parts.slice(1).join('').slice(0,2):''; const next=(intFmt|| (cleaned.startsWith('.')?'0':'') )+dec; if(cur!==next) inp.value=next; };
+  const formatFinal=()=>{ const raw=String(inp.value||'').trim(); if(!raw){ inp.value=''; return; } const n=Number(raw.replace(/,/g,'')); if(Number.isFinite(n)) inp.value=fmtMoneyInput(n); };
+  inp.addEventListener('focus',()=>{ inp.value=String(inp.value||'').replace(/,/g,''); try{ inp.select(); }catch{} });
+  inp.addEventListener('input',formatLive);
+  inp.addEventListener('blur',formatFinal);
+  inp.addEventListener('change',formatFinal);
+  formatFinal();
+}); }
 const fmtQty=n=>Number(n||0).toLocaleString(undefined,{maximumFractionDigits:3});
 const fmtDate=d=>{ if(!d) return '-'; const dt=new Date(d); return Number.isNaN(dt.getTime())?'-':dt.toLocaleString(undefined,{year:'numeric',month:'short',day:'2-digit',hour:'2-digit','minute':'2-digit'}); };
 const CURRENCIES = (()=>{ try{ const codes=Intl.supportedValuesOf('currency'); const dn=new Intl.DisplayNames(['en'],{type:'currency'}); return codes.map(c=>({code:c,name:dn.of(c)||c})).sort((a,b)=>a.code.localeCompare(b.code)); }catch{ return [{code:'USD',name:'US Dollar'},{code:'NGN',name:'Nigerian Naira'},{code:'EUR',name:'Euro'},{code:'GBP','name':'British Pound'}]; } })();
