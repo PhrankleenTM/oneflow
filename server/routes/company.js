@@ -41,15 +41,18 @@ router.put('/', requireAuth, requireRole('Admin'), upload.single('logo'), async 
     const cur = await query('SELECT * FROM company_settings WHERE id = $1', [req.user.company_id]);
     if (!cur.rowCount) return res.status(404).json({ error: 'Company not found' });
     const p = cur.rows[0]; const b = req.body;
-    const name = cleanString(b.name, 200) || p.name;
-    const tax = b.tax_rate === '' || b.tax_rate === undefined ? Number(p.tax_rate) : Number(b.tax_rate);
+    const has = k => Object.prototype.hasOwnProperty.call(b, k);
+    const name = has('name') ? (cleanString(b.name, 200) || p.name) : p.name;
+    const tax = has('tax_rate') && b.tax_rate !== '' ? Number(b.tax_rate) : (has('tax_rate') ? Number(p.tax_rate) : Number(p.tax_rate));
     if (!Number.isFinite(tax) || tax < 0 || tax > 100) return res.status(400).json({ error: 'Tax rate must be between 0 and 100' });
     const logoPath = req.file ? `/uploads/${req.file.filename}` : p.logo_path;
-        const currency = (cleanString(b.currency,10)||p.currency||'USD').toUpperCase();
+    const currency = (has('currency') ? cleanString(b.currency,10) : p.currency || 'USD').toUpperCase();
     if(!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: 'Currency must be a valid 3-letter code' });
+    const quoteValidityDays = has('quote_validity_days') && b.quote_validity_days !== '' ? parseInt(b.quote_validity_days,10) : Number(p.quote_validity_days ?? 30);
+    if(!Number.isFinite(quoteValidityDays) || quoteValidityDays < 0 || quoteValidityDays > 3650) return res.status(400).json({ error: 'Quote validity days must be between 0 and 3650' });
     const r = await query(
-      `UPDATE company_settings SET name=$1, legal_name=$2, address=$3, billing_address=$4, shipping_address=$5, currency=$6, tax_rate=$7, logo_path=$8, email_from=$9, email_reply_to=$10, timezone=$11, fiscal_year_start_month=$12, updated_at=NOW() WHERE id=$13 RETURNING *`,
-      [name, cleanString(b.legal_name,255), cleanString(b.address,1000), cleanString(b.billing_address,1000), cleanString(b.shipping_address,1000), currency, tax, logoPath, cleanString(b.email_from,255), cleanString(b.email_reply_to,255), cleanString(b.timezone,100)||p.timezone||'UTC', Math.min(12,Math.max(1,parseInt(b.fiscal_year_start_month||p.fiscal_year_start_month||1,10))), req.user.company_id]
+      `UPDATE company_settings SET name=$1, legal_name=$2, address=$3, billing_address=$4, shipping_address=$5, currency=$6, tax_rate=$7, logo_path=$8, email_from=$9, email_reply_to=$10, timezone=$11, fiscal_year_start_month=$12, quote_validity_days=$13, updated_at=NOW() WHERE id=$14 RETURNING *`,
+      [name, has('legal_name')?cleanString(b.legal_name,255):p.legal_name, has('address')?cleanString(b.address,1000):p.address, has('billing_address')?cleanString(b.billing_address,1000):p.billing_address, has('shipping_address')?cleanString(b.shipping_address,1000):p.shipping_address, currency, tax, logoPath, has('email_from')?cleanString(b.email_from,255):p.email_from, has('email_reply_to')?cleanString(b.email_reply_to,255):p.email_reply_to, has('timezone')?(cleanString(b.timezone,100)||p.timezone||'UTC'):(p.timezone||'UTC'), Math.min(12,Math.max(1,parseInt((has('fiscal_year_start_month')?b.fiscal_year_start_month:p.fiscal_year_start_month)||1,10))), quoteValidityDays, req.user.company_id]
     );
     await logAudit({ companyId: req.user.company_id, userId: req.user.id, entityType: 'company_settings', entityId: req.user.company_id, action: 'update', oldValues: p, newValues: r.rows[0] });
     res.json({ company: r.rows[0] });
