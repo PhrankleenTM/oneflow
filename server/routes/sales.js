@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const { query, withTransaction } = require("../db");
 const { requireAuth, requireRole } = require("../middleware/auth");
-const { writeAudit, recordStatus } = require("../utils/audit");
+const { logAudit, recordStatus } = require("../utils/audit");
 const { nextDocumentNumber } = require("../utils/documents");
 const { generateDocPdf } = require("../services/pdf");
 const { postMovement, adjustReservation, roundQty } = require("../services/stock");
@@ -47,6 +47,25 @@ router.post('/customers', requireAuth, requireRole('Admin','Manager','Sales'), a
   const r=await query(`INSERT INTO customers (company_id,name,email,phone,billing_address,shipping_address,payment_terms,credit_limit_cents,is_active)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[req.auth.companyId,String(b.name).trim(),b.email||'',b.phone||'',b.billingAddress||b.address||'',b.shippingAddress||'',b.paymentTerms||'Due on receipt',money(b.creditLimitCents),b.isActive!==false]);
   res.status(201).json({customer:r.rows[0]});
+}catch(e){next(e);}});
+router.put('/customers/:id', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
+  const id=Number(req.params.id); if(!id) throw bad('Invalid customer id');
+  const b=req.body||{}; if(!String(b.name||'').trim()) throw bad('Name required');
+  const r=await query(`UPDATE customers SET name=$3,email=$4,phone=$5,billing_address=$6,shipping_address=$7,payment_terms=$8,credit_limit_cents=$9,is_active=$10,updated_at=NOW()
+    WHERE company_id=$1 AND id=$2 RETURNING *`,[req.auth.companyId,id,String(b.name).trim(),b.email||'',b.phone||'',b.billingAddress||b.address||'',b.shippingAddress||'',b.paymentTerms||'Due on receipt',money(b.creditLimitCents),b.isActive!==false]);
+  if(!r.rows[0]) throw bad('Customer not found',404);
+  res.json({customer:r.rows[0]});
+}catch(e){next(e);}});
+router.delete('/customers/:id', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
+  const id=Number(req.params.id); if(!id) throw bad('Invalid customer id');
+  try{
+    const r=await query('DELETE FROM customers WHERE company_id=$1 AND id=$2 RETURNING id',[req.auth.companyId,id]);
+    if(!r.rows[0]) throw bad('Customer not found',404);
+    res.json({ok:true});
+  }catch(err){
+    if(err.code==='23503') throw bad('Customer has linked records and cannot be deleted. Deactivate instead.',409);
+    throw err;
+  }
 }catch(e){next(e);}});
 
 router.get('/pricelists', requireAuth, async (req,res,next)=>{ try{ const r=await query('SELECT * FROM pricelists WHERE company_id=$1 ORDER BY name',[req.auth.companyId]); res.json({pricelists:r.rows}); }catch(e){next(e);} });
@@ -111,6 +130,26 @@ router.post('/quotes/:id/status', requireAuth, requireRole('Admin','Manager','Sa
   const r=await query('UPDATE sales_quotes SET status=$1,updated_at=NOW() WHERE company_id=$2 AND id=$3 RETURNING *',[status,req.auth.companyId,id]);
   if(!r.rows[0]) throw bad('Quote not found',404); res.json({quote:r.rows[0]});
 }catch(e){next(e);}});
+router.put('/quotes/:id', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
+  const id=Number(req.params.id); if(!id) throw bad('Invalid quote id');
+  const b=req.body||{}; const customerId=Number(b.customerId); if(!customerId) throw bad('Customer required');
+  const calc=calcLines(b.lines);
+  const out=await withTransaction(async c=>{
+    const existing=await c.query('SELECT * FROM sales_quotes WHERE company_id=$1 AND id=$2 FOR UPDATE',[req.auth.companyId,id]);
+    if(!existing.rows[0]) throw bad('Quote not found',404);
+    const before=existing.rows[0];
+    if(before.status==='Converted') throw bad('Converted quotes cannot be edited. Revert the sales order to quotation first.',409);
+    const cust=await c.query('SELECT id FROM customers WHERE id=$1 AND company_id=$2',[customerId,req.auth.companyId]); if(!cust.rows[0]) throw bad('Customer not found',404);
+    for(const l of calc.lines){ const p=await c.query('SELECT id,name FROM products WHERE id=$1 AND company_id=$2',[Number(l.productId),req.auth.companyId]); if(!p.rows[0]) throw bad('Product not found',404); l.description=l.description||p.rows[0].name; }
+    const qr=await c.query(`UPDATE sales_quotes SET customer_id=$3,quote_date=COALESCE($4::date,quote_date),expiry_date=$5::date,currency=$6,notes=$7,subtotal_cents=$8,discount_cents=$9,tax_cents=$10,total_cents=$11,updated_at=NOW()
+      WHERE company_id=$1 AND id=$2 RETURNING *`,[req.auth.companyId,id,customerId,b.quoteDate||null,b.expiryDate||null,b.currency||before.currency||'USD',b.notes||'',calc.subtotal,calc.discount,calc.tax,calc.total]);
+    await c.query('DELETE FROM sales_quote_lines WHERE company_id=$1 AND quote_id=$2',[req.auth.companyId,id]);
+    await insertDocLines(c,req.auth.companyId,'sales_quote_lines','quote_id',id,calc.lines);
+    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_quote',entityId:id,action:'update',oldValues:{customer_id:before.customer_id,status:before.status,total_cents:before.total_cents,currency:before.currency,notes:before.notes},newValues:{customer_id:customerId,status:qr.rows[0].status,total_cents:calc.total,currency:qr.rows[0].currency,notes:qr.rows[0].notes,lineCount:calc.lines.length},client:c});
+    return qr.rows[0];
+  });
+  res.json({quote:out});
+}catch(e){next(e);}});
 router.post('/quotes/:id/convert', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
   const id=Number(req.params.id);
   const out=await withTransaction(async c=>{
@@ -125,7 +164,9 @@ router.post('/quotes/:id/convert', requireAuth, requireRole('Admin','Manager','S
     for(const l of lines.rows){ await c.query(`INSERT INTO sales_order_lines (company_id,sales_order_id,product_id,description,quantity,unit_price_cents,discount_percent,tax_percent,line_subtotal_cents,line_discount_cents,line_tax_cents,line_total_cents)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[req.auth.companyId,so.rows[0].id,l.product_id,l.description,l.quantity,l.unit_price_cents,l.discount_percent,l.tax_percent,l.line_subtotal_cents,l.line_discount_cents,l.line_tax_cents,l.line_total_cents]); }
     await c.query("UPDATE sales_quotes SET status='Converted',updated_at=NOW() WHERE id=$1",[id]);
+    await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_quote',entityId:quote.id,fromStatus:quote.status,toStatus:'Converted',userId:req.auth.userId,reason:'Converted to sales order '+number,metadata:{orderId:so.rows[0].id,orderNumber:number}});
     await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_order',entityId:so.rows[0].id,fromStatus:null,toStatus:'Draft',userId:req.auth.userId,reason:'Converted from quote '+quote.quote_number,metadata:{quoteId:quote.id,quoteNumber:quote.quote_number}});
+    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_quote',entityId:quote.id,action:'convert_to_order',oldValues:{status:quote.status},newValues:{status:'Converted',order_id:so.rows[0].id,order_number:number},client:c});
     await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:so.rows[0].id,action:'convert_from_quote',newValues:{quote_id:quote.id,quote_number:quote.quote_number,order_number:number},client:c});
     return loadOrder(c,req.auth.companyId,so.rows[0].id);
   }); res.status(201).json({order:out});
@@ -178,11 +219,35 @@ router.post('/orders', requireAuth, requireRole('Admin','Manager','Sales'), asyn
     return loadOrder(c,req.auth.companyId,r.rows[0].id);
   }); res.status(201).json({order});
 }catch(e){next(e);}});
+router.put('/orders/:id', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
+  const id=Number(req.params.id); if(!id) throw bad('Invalid order id');
+  const b=req.body||{}; const customerId=Number(b.customerId); const warehouseId=Number(b.warehouseId); if(!customerId||!warehouseId) throw bad('Customer and warehouse required');
+  const calc=calcLines(b.lines);
+  const out=await withTransaction(async c=>{
+    const before=await loadOrder(c,req.auth.companyId,id);
+    if(before.status!=='Quotation') throw bad('Only quotation-status sales orders can be edited. Revert to quotation first.',409);
+    const blocked=await c.query(`SELECT
+      EXISTS(SELECT 1 FROM delivery_notes WHERE company_id=$1 AND sales_order_id=$2) has_delivery,
+      EXISTS(SELECT 1 FROM sales_invoices WHERE company_id=$1 AND sales_order_id=$2) has_invoice`,[req.auth.companyId,id]);
+    const bl=blocked.rows[0]||{}; if(bl.has_delivery||bl.has_invoice) throw bad('Cannot edit order with deliveries or invoices',409);
+    const cust=await c.query('SELECT id FROM customers WHERE id=$1 AND company_id=$2',[customerId,req.auth.companyId]); if(!cust.rows[0]) throw bad('Customer not found',404);
+    const wh=await c.query('SELECT id FROM warehouses WHERE id=$1 AND company_id=$2',[warehouseId,req.auth.companyId]); if(!wh.rows[0]) throw bad('Warehouse not found',404);
+    for(const l of calc.lines){ const p=await c.query('SELECT id,name,can_be_sold FROM products WHERE id=$1 AND company_id=$2',[Number(l.productId),req.auth.companyId]); if(!p.rows[0]) throw bad('Product not found',404); if(p.rows[0].can_be_sold===false) throw bad('Product not sellable'); l.description=l.description||p.rows[0].name; }
+    await c.query(`UPDATE sales_orders SET customer_id=$3,warehouse_id=$4,order_date=COALESCE($5::date,order_date),currency=$6,payment_terms=$7,notes=$8,subtotal_cents=$9,discount_cents=$10,tax_cents=$11,total_cents=$12,updated_at=NOW()
+      WHERE company_id=$1 AND id=$2`,[req.auth.companyId,id,customerId,warehouseId,b.orderDate||null,b.currency||before.currency||'USD',b.paymentTerms||'Due on receipt',b.notes||'',calc.subtotal,calc.discount,calc.tax,calc.total]);
+    await c.query("UPDATE sales_reservations SET status='Released',released_at=NOW(),updated_at=NOW() WHERE company_id=$1 AND sales_order_id=$2 AND status='Active'",[req.auth.companyId,id]);
+    await c.query('DELETE FROM sales_order_lines WHERE company_id=$1 AND sales_order_id=$2',[req.auth.companyId,id]);
+    await insertDocLines(c,req.auth.companyId,'sales_order_lines','sales_order_id',id,calc.lines);
+    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:id,action:'update',oldValues:{customer_id:before.customer_id,warehouse_id:before.warehouse_id,status:before.status,total_cents:before.total_cents,currency:before.currency,notes:before.notes},newValues:{customer_id:customerId,warehouse_id:warehouseId,status:'Quotation',total_cents:calc.total,currency:b.currency||before.currency||'USD',notes:b.notes||'',lineCount:calc.lines.length},client:c});
+    return loadOrder(c,req.auth.companyId,id);
+  });
+  res.json({order:out});
+}catch(e){next(e);}});
 
 router.post('/orders/:id/confirm', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
   const id=Number(req.params.id);
   const order=await withTransaction(async c=>{
-    const o=await loadOrder(c,req.auth.companyId,id); if(o.status!=='Draft') throw bad('Only draft orders can be confirmed');
+    const o=await loadOrder(c,req.auth.companyId,id); if(!['Draft','Quotation'].includes(o.status)) throw bad('Only draft or quotation orders can be confirmed');
     for(const l of o.lines){ if(l.track_inventory===false) continue; const resv=await c.query("SELECT COALESCE(SUM(quantity),0) q FROM sales_reservations WHERE company_id=$1 AND sales_order_id=$2 AND product_id=$3 AND status='Active'",[req.auth.companyId,id,l.product_id]);
       const reserved=roundQty(Number(resv.rows[0].q||0)); const need=roundQty(Number(l.quantity)-Number(l.delivered_qty)-reserved); if(need<=0) continue;
       const stock=await c.query('SELECT on_hand,reserved FROM stock_levels WHERE company_id=$1 AND product_id=$2 AND warehouse_id=$3 FOR UPDATE',[req.auth.companyId,l.product_id,o.warehouse_id]);
@@ -199,6 +264,30 @@ router.post('/orders/:id/confirm', requireAuth, requireRole('Admin','Manager','S
     await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:id,action:'confirm',oldValues:{status:o.status},newValues:{status:'Confirmed'},client:c});
     return loadOrder(c,req.auth.companyId,id);
   }); res.json({order});
+}catch(e){next(e);}});
+router.post('/orders/:id/revert-to-quotation', requireAuth, requireRole('Admin','Manager','Sales'), async (req,res,next)=>{ try{
+  const id=Number(req.params.id);
+  const out=await withTransaction(async c=>{
+    const o=await loadOrder(c,req.auth.companyId,id);
+    if(['Delivered','Partially Invoiced','Invoiced','Closed','Cancelled'].includes(o.status)) throw bad('Only undelivered sales orders can be reverted to quotation');
+    const blocked=await c.query(`SELECT
+      EXISTS(SELECT 1 FROM delivery_notes WHERE company_id=$1 AND sales_order_id=$2) has_delivery,
+      EXISTS(SELECT 1 FROM sales_invoices WHERE company_id=$1 AND sales_order_id=$2) has_invoice`,[req.auth.companyId,id]);
+    const b=blocked.rows[0]||{};
+    if(b.has_delivery) throw bad('Cannot revert: order already has deliveries',409);
+    if(b.has_invoice) throw bad('Cannot revert: order already has invoices',409);
+    await c.query("UPDATE sales_reservations SET status='Released',released_at=NOW(),updated_at=NOW() WHERE company_id=$1 AND sales_order_id=$2 AND status='Active'",[req.auth.companyId,id]);
+    await c.query("UPDATE sales_orders SET status='Quotation',updated_at=NOW() WHERE company_id=$1 AND id=$2",[req.auth.companyId,id]);
+    if(o.quote_id){
+      await c.query("UPDATE sales_quotes SET status='Accepted',updated_at=NOW() WHERE company_id=$1 AND id=$2 AND status='Converted'",[req.auth.companyId,o.quote_id]);
+      await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_quote',entityId:o.quote_id,fromStatus:'Converted',toStatus:'Accepted',userId:req.auth.userId,reason:'Sales order '+o.order_number+' reverted to quotation',metadata:{orderId:id,orderNumber:o.order_number}});
+      await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_quote',entityId:o.quote_id,action:'revert_from_order',oldValues:{status:'Converted'},newValues:{status:'Accepted',order_id:id,order_number:o.order_number},client:c});
+    }
+    await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_order',entityId:id,fromStatus:o.status,toStatus:'Quotation',userId:req.auth.userId,reason:'Reverted to quotation for editing'});
+    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:id,action:'revert_to_quotation',oldValues:{status:o.status},newValues:{status:'Quotation'},client:c});
+    return loadOrder(c,req.auth.companyId,id);
+  });
+  res.json({order:out});
 }catch(e){next(e);}});
 
 router.get('/deliveries', requireAuth, async (req,res,next)=>{ try{

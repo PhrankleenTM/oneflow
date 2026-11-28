@@ -33,7 +33,7 @@ function statusColor(s){ s=String(s||'').toLowerCase(); if(/paid|delivered|confi
 async function generateDocPdf({type, company, doc, res, showPrices=false}){
   const meta=docMeta(type);
   const docNo=safe(doc[meta.numberKey]||doc[meta.numberAlt]||'-');
-  const currency=safe(doc.currency||company?.currency||'USD') || 'USD';
+  const currency=safe(doc.currency||company?.currency||'NGN') || 'NGN';
   const hidePrices = type==='delivery' && !showPrices;
   const pdf=new PDFDocument({size:'A4',margin:36,bufferPages:true,info:{Title: meta.title + ' ' + docNo, Author:safe(company?.name||'OneFlow')}});
   res.setHeader('Content-Type','application/pdf');

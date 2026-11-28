@@ -54,6 +54,9 @@ code,pre,.mono{font-family:var(--font-mono);font-size:13px;line-height:20px}
 .btn-ghost{background:transparent;border-color:transparent;color:var(--text)}
 .btn-ghost:hover{background:var(--subtle);border-color:transparent}
 .btn-block{width:100%}.btn-sm{padding:6px 10px;font-size:12px;line-height:16px}
+.row-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row-actions .btn.btn-sm:not(.btn-primary):not(.btn-danger){background:var(--surface);border-color:var(--border);color:var(--text)}
+.row-actions .btn.btn-sm:not(.btn-primary):not(.btn-danger):hover{background:var(--subtle)}
 .btn svg{width:16px;height:16px;flex:0 0 16px}
 .icon-btn{width:40px;height:40px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--text-muted);display:grid;place-items:center;cursor:pointer}
 .icon-btn:hover{background:var(--subtle);color:var(--text)}

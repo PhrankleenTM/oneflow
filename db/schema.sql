@@ -322,7 +322,7 @@ CREATE TABLE sales_orders (
   quote_id INTEGER REFERENCES sales_quotes(id),
   warehouse_id INTEGER REFERENCES warehouses(id),
   pricelist_id INTEGER REFERENCES pricelists(id),
-  status VARCHAR(30) NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Confirmed','Partially Delivered','Delivered','Partially Invoiced','Invoiced','Closed','Cancelled')),
+  status VARCHAR(30) NOT NULL DEFAULT 'Draft' CHECK (status IN ('Quotation','Draft','Confirmed','Partially Delivered','Delivered','Partially Invoiced','Invoiced','Closed','Cancelled')),
   order_date DATE NOT NULL DEFAULT CURRENT_DATE,
   requested_date DATE,
   promised_date DATE,
