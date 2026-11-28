@@ -33,6 +33,34 @@ router.post('/suppliers', requireAuth, requireRole('Admin','Manager'), async (re
   await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'supplier',entityId:r.rows[0].id,action:'create',newValues:r.rows[0],ipAddress:req.ip});
   res.status(201).json({supplier:r.rows[0]});
 }catch(e){next(e);}});
+router.put('/suppliers/:id', requireAuth, requireRole('Admin','Manager'), async (req,res,next)=>{ try{
+  const id=Number(req.params.id); if(!id) throw bad('Invalid supplier id');
+  const b=req.body||{}; if(!String(b.name||'').trim()) throw bad('Supplier name required');
+  const name=String(b.name||'').trim(), email=String(b.email||'').trim().toLowerCase(), phone=String(b.phone||'').replace(/\s+/g,'').trim();
+  const dup=await query(`SELECT id FROM suppliers WHERE company_id=$1 AND id<>$2 AND (
+    lower(name)=lower($3)
+    OR ($4<>'' AND lower(email)=$4)
+    OR ($5<>'' AND regexp_replace(coalesce(phone,''),'\\s+','','g')=$5)
+  ) LIMIT 1`,[req.auth.companyId,id,name,email,phone]);
+  if(dup.rows[0]) throw bad('Supplier with same name, email, or phone already exists',409);
+  const r=await query(`UPDATE suppliers SET name=$3,contact_name=$4,email=$5,phone=$6,address=$7,payment_terms=$8,tax_id=$9,is_active=$10,updated_at=NOW()
+    WHERE company_id=$1 AND id=$2 RETURNING *`,[req.auth.companyId,id,name,b.contactName||'',String(b.email||'').trim(),String(b.phone||'').trim(),b.address||'',b.paymentTerms||'Due on receipt',b.taxId||'',b.isActive!==false]);
+  if(!r.rows[0]) throw bad('Supplier not found',404);
+  await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'supplier',entityId:id,action:'update',newValues:r.rows[0],ipAddress:req.ip});
+  res.json({supplier:r.rows[0]});
+}catch(e){next(e);}});
+router.delete('/suppliers/:id', requireAuth, requireRole('Admin','Manager'), async (req,res,next)=>{ try{
+  const id=Number(req.params.id); if(!id) throw bad('Invalid supplier id');
+  try{
+    const r=await query('DELETE FROM suppliers WHERE company_id=$1 AND id=$2 RETURNING id',[req.auth.companyId,id]);
+    if(!r.rows[0]) throw bad('Supplier not found',404);
+    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'supplier',entityId:id,action:'delete',ipAddress:req.ip});
+    res.json({ok:true});
+  }catch(err){
+    if(err.code==='23503') throw bad('Supplier has linked records and cannot be deleted. Deactivate instead.',409);
+    throw err;
+  }
+}catch(e){next(e);}});
 
 router.get('/orders', requireAuth, async (req,res,next)=>{ try{
   const r=await query(`SELECT po.*, s.name supplier_name, w.name warehouse_name, COALESCE((SELECT SUM(quantity-received_qty) FROM purchase_order_lines pol WHERE pol.purchase_order_id=po.id),0) open_qty
