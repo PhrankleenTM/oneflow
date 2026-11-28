@@ -31,6 +31,20 @@ function toast(msg,err){ const t=$('toast'); t.textContent=msg; t.className='toa
 function pill(s){ const v=String(s||'-'); const k=v.toLowerCase(); const cls=/paid|posted|received|confirmed|active|accepted|delivered|fulfilled|complete/.test(k)?' pill-ok':/draft|pending|partial|sent|processing/.test(k)?' pill-warn':/cancel|void|reject|overdue|inactive|fail|error/.test(k)?' pill-danger':' pill-neutral'; return '<span class="pill'+cls+'"><span>'+esc(v)+'</span></span>'; }
 function modal(title,body){ $('modal-card').innerHTML='<div class="modal-head"><h3>'+esc(title)+'</h3><button class="icon-btn" id="modal-x" aria-label="Close dialog">'+icon('x')+'</button></div><div>'+body+'</div>'; $('modal').classList.remove('hidden'); icons(); $('modal-x').onclick=closeModal; $('modal').onclick=e=>{ if(e.target.id==='modal') closeModal(); }; document.addEventListener('keydown', modal._esc = function(e){ if(e.key==='Escape') closeModal(); }, {once:true}); }
 function closeModal(){ $('modal').classList.add('hidden'); $('modal-card').innerHTML=''; document.removeEventListener('keydown', modal._esc||(()=>{})); }
+function confirmDialog({title='Confirm',message='Are you sure?',okText='OK',cancelText='Cancel',danger=false}={}){
+  return new Promise(resolve=>{
+    const root=$('dialog'), card=$('dialog-card');
+    const done=v=>{ root.classList.add('hidden'); card.innerHTML=''; root.onclick=null; document.removeEventListener('keydown',esc); resolve(v); };
+    const esc=e=>{ if(e.key==='Escape') done(false); };
+    card.innerHTML='<div class="modal-head"><h3>'+esc(title)+'</h3><button class="icon-btn" id="dialog-x" aria-label="Close dialog">'+icon('x')+'</button></div><p class="dialog-body">'+esc(message)+'</p><div class="dialog-actions"><button class="btn" id="dialog-cancel">'+esc(cancelText)+'</button><button class="btn '+(danger?'btn-danger':'btn-primary')+'" id="dialog-ok">'+esc(okText)+'</button></div>';
+    root.classList.remove('hidden'); icons();
+    $('dialog-x').onclick=$('dialog-cancel').onclick=()=>done(false);
+    $('dialog-ok').onclick=()=>done(true);
+    root.onclick=e=>{ if(e.target.id==='dialog') done(false); };
+    document.addEventListener('keydown',esc);
+    setTimeout(()=>{ const ok=$('dialog-ok'); if(ok) ok.focus(); },0);
+  });
+}
 
 const MODULES=[
   {key:'sales',label:'Sales',icon:'trending-up',desc:'Quotes, orders, deliveries, invoices, payments, customers, and pricing.',tabs:[
@@ -174,7 +188,7 @@ async function salesCustomers(c){
     const isEdit=!!cust;
     modal(isEdit?'Edit Customer':'New Customer','<form id="cust-f" class="form-grid"><label class="field"><span>Name</span><input name="name" required value="'+esc(cust?.name||'')+'"></label><label class="field"><span>Email</span><input name="email" value="'+esc(cust?.email||'')+'"></label><label class="field"><span>Phone</span><input name="phone" value="'+esc(cust?.phone||'')+'"></label><label class="field"><span>Payment terms</span><input name="paymentTerms" value="'+esc(cust?.payment_terms||'Due on receipt')+'"></label><label class="field full"><span>Billing address</span><textarea name="billingAddress" rows="2">'+esc(cust?.billing_address||'')+'</textarea></label><label class="field full"><span>Shipping address</span><textarea name="shippingAddress" rows="2">'+esc(cust?.shipping_address||'')+'</textarea></label><label class="field"><span>Status</span><select name="isActive"><option value="true"'+(cust?.is_active!==false?' selected':'')+'>Active</option><option value="false"'+(cust?.is_active===false?' selected':'')+'>Inactive</option></select></label><div class="full toolbar">'+(isEdit?'<button class="btn btn-danger" type="button" id="cust-del">Delete</button>':'')+'<span style="flex:1"></span><button class="btn btn-primary" type="submit">Save</button></div></form>');
     setTimeout(()=>{ const f=$('cust-f'); if(!f) return;
-      if(isEdit){ const del=$('cust-del'); if(del) del.onclick=async()=>{ if(!confirm('Delete this customer? This cannot be undone.')) return; setBusy(del,true,'Deleting...'); try{ await API.del('/api/sales/customers/'+cust.id); closeModal(); toast('Customer deleted'); renderModule('sales','customers'); }catch(err){toast(err.message,1)} finally{ setBusy(del,false); } }; }
+      if(isEdit){ const del=$('cust-del'); if(del) del.onclick=async()=>{ if(!await confirmDialog({title:'Delete Customer',message:'Delete this customer? This cannot be undone.',okText:'Delete',danger:true})) return; setBusy(del,true,'Deleting...'); try{ await API.del('/api/sales/customers/'+cust.id); closeModal(); toast('Customer deleted'); renderModule('sales','customers'); }catch(err){toast(err.message,1)} finally{ setBusy(del,false); } }; }
       f.onsubmit=async e=>{ e.preventDefault(); const btn=f.querySelector('button[type="submit"]'); const fd=Object.fromEntries(new FormData(f).entries()); fd.isActive=fd.isActive==='true'; setBusy(btn,true,'Saving...'); try{ if(isEdit) await API.put('/api/sales/customers/'+cust.id,fd); else await API.post('/api/sales/customers',fd); closeModal(); toast(isEdit?'Customer updated':'Customer created'); renderModule('sales','customers'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } };
     },0);
   };
@@ -249,7 +263,7 @@ async function salesOrders(c){
   $('new-so').onclick=()=>openSOModal(customers,products,warehouses);
   c.querySelectorAll('[data-edit-so]').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation(); try{ const or=await API.get('/api/sales/orders/'+b.dataset.editSo); openSOModal(customers,products,warehouses,or.order||or); }catch(err){toast(err.message,1)} });
   c.querySelectorAll('[data-confirm-so]').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation(); try{ await API.post('/api/sales/orders/'+b.dataset.confirmSo+'/confirm',{}); toast('Order confirmed'); renderModule('sales','orders'); }catch(err){toast(err.message,1)} });
-  c.querySelectorAll('[data-revert-so]').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation(); if(!confirm('Revert this sales order to quotation for editing?')) return; try{ await API.post('/api/sales/orders/'+b.dataset.revertSo+'/revert-to-quotation',{}); toast('Reverted to quotation'); renderModule('sales','orders'); }catch(err){toast(err.message,1)} });
+  c.querySelectorAll('[data-revert-so]').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation(); if(!await confirmDialog({title:'Revert to Quotation',message:'Revert this sales order to quotation for editing?',okText:'Revert',danger:true})) return; try{ await API.post('/api/sales/orders/'+b.dataset.revertSo+'/revert-to-quotation',{}); toast('Reverted to quotation'); renderModule('sales','orders'); }catch(err){toast(err.message,1)} });
   c.querySelectorAll('[data-deliver-so]').forEach(b=>b.onclick=(e)=>{ e.stopPropagation(); quickDeliver(Number(b.dataset.deliverSo)); });
   c.querySelectorAll('[data-view-so]').forEach(r=>r.onclick=(e)=>{ if(e.target.closest('button')) return; openOrderDetail(Number(r.dataset.viewSo)); });
 }
@@ -339,7 +353,7 @@ async function openOrderDetail(id){
       +'</div>');
     bindDetailLinks();
     if(canEdit){ const eb=$('edit-so-detail'); if(eb) eb.onclick=async()=>{ try{ const [cR,pR,wR]=await Promise.all([API.get('/api/sales/customers'),API.get('/api/inventory/products'),API.get('/api/inventory/warehouses')]); closeModal(); openSOModal(cR.customers||[],(pR.products||[]).filter(p=>p.can_be_sold!==false),wR.warehouses||[],o); }catch(err){toast(err.message,1)} }; }
-    if(canRevert){ const rb=$('revert-so-detail'); if(rb) rb.onclick=async()=>{ if(!confirm('Revert this sales order to quotation for editing?')) return; try{ await API.post('/api/sales/orders/'+o.id+'/revert-to-quotation',{}); closeModal(); toast('Reverted to quotation'); renderModule('sales','orders'); }catch(err){toast(err.message,1)} }; }
+    if(canRevert){ const rb=$('revert-so-detail'); if(rb) rb.onclick=async()=>{ if(!await confirmDialog({title:'Revert to Quotation',message:'Revert this sales order to quotation for editing?',okText:'Revert',danger:true})) return; try{ await API.post('/api/sales/orders/'+o.id+'/revert-to-quotation',{}); closeModal(); toast('Reverted to quotation'); renderModule('sales','orders'); }catch(err){toast(err.message,1)} }; }
   }catch(e){ toast(e.message,1); } finally { pageLoading(false); }
 }
 async function quickDeliver(orderId){

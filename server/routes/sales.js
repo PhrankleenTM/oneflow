@@ -235,7 +235,7 @@ router.put('/orders/:id', requireAuth, requireRole('Admin','Manager','Sales'), a
     for(const l of calc.lines){ const p=await c.query('SELECT id,name,can_be_sold FROM products WHERE id=$1 AND company_id=$2',[Number(l.productId),req.auth.companyId]); if(!p.rows[0]) throw bad('Product not found',404); if(p.rows[0].can_be_sold===false) throw bad('Product not sellable'); l.description=l.description||p.rows[0].name; }
     await c.query(`UPDATE sales_orders SET customer_id=$3,warehouse_id=$4,order_date=COALESCE($5::date,order_date),currency=$6,payment_terms=$7,notes=$8,subtotal_cents=$9,discount_cents=$10,tax_cents=$11,total_cents=$12,updated_at=NOW()
       WHERE company_id=$1 AND id=$2`,[req.auth.companyId,id,customerId,warehouseId,b.orderDate||null,b.currency||before.currency||'USD',b.paymentTerms||'Due on receipt',b.notes||'',calc.subtotal,calc.discount,calc.tax,calc.total]);
-    await c.query("UPDATE sales_reservations SET status='Released',released_at=NOW(),updated_at=NOW() WHERE company_id=$1 AND sales_order_id=$2 AND status='Active'",[req.auth.companyId,id]);
+    await c.query("UPDATE sales_reservations SET status='Released',updated_at=NOW() WHERE company_id=$1 AND sales_order_id=$2 AND status='Active'",[req.auth.companyId,id]);
     await c.query('DELETE FROM sales_order_lines WHERE company_id=$1 AND sales_order_id=$2',[req.auth.companyId,id]);
     await insertDocLines(c,req.auth.companyId,'sales_order_lines','sales_order_id',id,calc.lines);
     await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:id,action:'update',oldValues:{customer_id:before.customer_id,warehouse_id:before.warehouse_id,status:before.status,total_cents:before.total_cents,currency:before.currency,notes:before.notes},newValues:{customer_id:customerId,warehouse_id:warehouseId,status:'Quotation',total_cents:calc.total,currency:b.currency||before.currency||'USD',notes:b.notes||'',lineCount:calc.lines.length},client:c});
@@ -276,7 +276,7 @@ router.post('/orders/:id/revert-to-quotation', requireAuth, requireRole('Admin',
     const b=blocked.rows[0]||{};
     if(b.has_delivery) throw bad('Cannot revert: order already has deliveries',409);
     if(b.has_invoice) throw bad('Cannot revert: order already has invoices',409);
-    await c.query("UPDATE sales_reservations SET status='Released',released_at=NOW(),updated_at=NOW() WHERE company_id=$1 AND sales_order_id=$2 AND status='Active'",[req.auth.companyId,id]);
+    await c.query("UPDATE sales_reservations SET status='Released',updated_at=NOW() WHERE company_id=$1 AND sales_order_id=$2 AND status='Active'",[req.auth.companyId,id]);
     await c.query("UPDATE sales_orders SET status='Quotation',updated_at=NOW() WHERE company_id=$1 AND id=$2",[req.auth.companyId,id]);
     if(o.quote_id){
       await c.query("UPDATE sales_quotes SET status='Accepted',updated_at=NOW() WHERE company_id=$1 AND id=$2 AND status='Converted'",[req.auth.companyId,o.quote_id]);
@@ -354,7 +354,7 @@ router.post('/deliveries', requireAuth, requireRole('Admin','Manager','Sales','I
       await c.query('UPDATE sales_order_lines SET delivered_qty=delivered_qty+$1 WHERE id=$2',[p.qty,p.line.id]);
       if(p.line.track_inventory!==false){
         const res=await c.query("SELECT id,quantity FROM sales_reservations WHERE company_id=$1 AND sales_order_line_id=$2 AND status='Active' ORDER BY id FOR UPDATE",[req.auth.companyId,p.line.id]);
-        let left=p.qty; for(const rr of res.rows){ if(left<=0) break; const take=Math.min(left,Number(rr.quantity)); if(take<=0) continue; const rem=roundQty(Number(rr.quantity)-take); await c.query('UPDATE sales_reservations SET quantity=$1,status=$2,released_at=CASE WHEN $2=\'Released\' THEN NOW() ELSE released_at END WHERE id=$3',[rem, rem<=0.0001?'Released':'Active', rr.id]); await adjustReservation({companyId:req.auth.companyId,productId:p.line.product_id,warehouseId:whId,delta:-take,client:c}); left=roundQty(left-take); }
+        let left=p.qty; for(const rr of res.rows){ if(left<=0) break; const take=Math.min(left,Number(rr.quantity)); if(take<=0) continue; const rem=roundQty(Number(rr.quantity)-take); await c.query('UPDATE sales_reservations SET quantity=$1,status=$2,updated_at=NOW() WHERE id=$3',[rem, rem<=0.0001?'Released':'Active', rr.id]); await adjustReservation({companyId:req.auth.companyId,productId:p.line.product_id,warehouseId:whId,delta:-take,client:c}); left=roundQty(left-take); }
         await postMovement({companyId:req.auth.companyId,userId:req.auth.userId,productId:p.line.product_id,warehouseId:whId,movementType:'Sales Issue',quantity:-p.qty,unitCostCents:money(p.line.unit_cost_cents||0),referenceType:'delivery_note',referenceId:dn.rows[0].id,reasonCode:'sales_delivery',client:c});
         await c.query('UPDATE sales_order_lines SET reserved_qty=GREATEST(0,reserved_qty-$1) WHERE id=$2',[p.qty,p.line.id]);
       }
