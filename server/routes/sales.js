@@ -156,19 +156,35 @@ router.post('/quotes/:id/convert', requireAuth, requireRole('Admin','Manager','S
     const q=await c.query('SELECT * FROM sales_quotes WHERE company_id=$1 AND id=$2',[req.auth.companyId,id]); if(!q.rows[0]) throw bad('Quote not found',404);
     const quote=q.rows[0]; if(quote.status==='Converted') throw bad('Quote already converted');
     const lines=await c.query('SELECT * FROM sales_quote_lines WHERE company_id=$1 AND quote_id=$2',[req.auth.companyId,id]);
-    const wh=await c.query('SELECT id FROM warehouses WHERE company_id=$1 ORDER BY id LIMIT 1',[req.auth.companyId]); if(!wh.rows[0]) throw bad('Warehouse required',400);
-    const suffix=String(quote.quote_number||'').replace(/^[A-Z]+-/, '');
-    const number=suffix ? 'SO-'+suffix : await nextDocumentNumber({client:c,companyId:req.auth.companyId,docType:'SO'});
-    const so=await c.query(`INSERT INTO sales_orders (company_id,order_number,customer_id,quote_id,warehouse_id,status,order_date,currency,payment_terms,notes,subtotal_cents,discount_cents,tax_cents,total_cents,created_by)
-      VALUES ($1,$2,$3,$4,$5,'Draft',CURRENT_DATE,$6,'Due on receipt',$7,$8,$9,$10,$11,$12) RETURNING *`,[req.auth.companyId,number,quote.customer_id,quote.id,wh.rows[0].id,quote.currency,quote.notes||'',quote.subtotal_cents,quote.discount_cents,quote.tax_cents,quote.total_cents,req.auth.userId]);
-    for(const l of lines.rows){ await c.query(`INSERT INTO sales_order_lines (company_id,sales_order_id,product_id,description,quantity,unit_price_cents,discount_percent,tax_percent,line_subtotal_cents,line_discount_cents,line_tax_cents,line_total_cents)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[req.auth.companyId,so.rows[0].id,l.product_id,l.description,l.quantity,l.unit_price_cents,l.discount_percent,l.tax_percent,l.line_subtotal_cents,l.line_discount_cents,l.line_tax_cents,l.line_total_cents]); }
+    const existing=await c.query("SELECT * FROM sales_orders WHERE company_id=$1 AND quote_id=$2 AND status!='Cancelled' ORDER BY id DESC LIMIT 1 FOR UPDATE",[req.auth.companyId,id]);
+    let soRow;
+    if(existing.rows[0]){
+      const ex=existing.rows[0];
+      if(ex.status!=='Quotation') throw bad('Quote already has an active sales order',409);
+      await c.query("UPDATE sales_reservations SET status='Released',updated_at=NOW() WHERE company_id=$1 AND sales_order_id=$2 AND status='Active'",[req.auth.companyId,ex.id]);
+      await c.query('DELETE FROM sales_order_lines WHERE company_id=$1 AND sales_order_id=$2',[req.auth.companyId,ex.id]);
+      for(const l of lines.rows){ await c.query(`INSERT INTO sales_order_lines (company_id,sales_order_id,product_id,description,quantity,unit_price_cents,discount_percent,tax_percent,line_subtotal_cents,line_discount_cents,line_tax_cents,line_total_cents)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[req.auth.companyId,ex.id,l.product_id,l.description,l.quantity,l.unit_price_cents,l.discount_percent,l.tax_percent,l.line_subtotal_cents,l.line_discount_cents,l.line_tax_cents,l.line_total_cents]); }
+      const up=await c.query(`UPDATE sales_orders SET customer_id=$1,currency=$2,notes=$3,subtotal_cents=$4,discount_cents=$5,tax_cents=$6,total_cents=$7,status='Draft',updated_at=NOW() WHERE company_id=$8 AND id=$9 RETURNING *`,[quote.customer_id,quote.currency,quote.notes||'',quote.subtotal_cents,quote.discount_cents,quote.tax_cents,quote.total_cents,req.auth.companyId,ex.id]);
+      soRow=up.rows[0];
+      await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_order',entityId:ex.id,fromStatus:'Quotation',toStatus:'Draft',userId:req.auth.userId,reason:'Converted from quote '+quote.quote_number,metadata:{quoteId:quote.id,quoteNumber:quote.quote_number}});
+      await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:ex.id,action:'convert_from_quote',oldValues:{status:'Quotation'},newValues:{status:'Draft',quote_id:quote.id,quote_number:quote.quote_number},client:c});
+    } else {
+      const wh=await c.query('SELECT id FROM warehouses WHERE company_id=$1 ORDER BY id LIMIT 1',[req.auth.companyId]); if(!wh.rows[0]) throw bad('Warehouse required',400);
+      const suffix=String(quote.quote_number||'').replace(/^[A-Z]+-/, '');
+      const number=suffix ? 'SO-'+suffix : await nextDocumentNumber({client:c,companyId:req.auth.companyId,docType:'SO'});
+      const so=await c.query(`INSERT INTO sales_orders (company_id,order_number,customer_id,quote_id,warehouse_id,status,order_date,currency,payment_terms,notes,subtotal_cents,discount_cents,tax_cents,total_cents,created_by)
+        VALUES ($1,$2,$3,$4,$5,'Draft',CURRENT_DATE,$6,'Due on receipt',$7,$8,$9,$10,$11,$12) RETURNING *`,[req.auth.companyId,number,quote.customer_id,quote.id,wh.rows[0].id,quote.currency,quote.notes||'',quote.subtotal_cents,quote.discount_cents,quote.tax_cents,quote.total_cents,req.auth.userId]);
+      soRow=so.rows[0];
+      for(const l of lines.rows){ await c.query(`INSERT INTO sales_order_lines (company_id,sales_order_id,product_id,description,quantity,unit_price_cents,discount_percent,tax_percent,line_subtotal_cents,line_discount_cents,line_tax_cents,line_total_cents)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[req.auth.companyId,soRow.id,l.product_id,l.description,l.quantity,l.unit_price_cents,l.discount_percent,l.tax_percent,l.line_subtotal_cents,l.line_discount_cents,l.line_tax_cents,l.line_total_cents]); }
+      await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_order',entityId:soRow.id,fromStatus:null,toStatus:'Draft',userId:req.auth.userId,reason:'Converted from quote '+quote.quote_number,metadata:{quoteId:quote.id,quoteNumber:quote.quote_number}});
+      await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:soRow.id,action:'convert_from_quote',newValues:{quote_id:quote.id,quote_number:quote.quote_number,order_number:soRow.order_number},client:c});
+    }
     await c.query("UPDATE sales_quotes SET status='Converted',updated_at=NOW() WHERE id=$1",[id]);
-    await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_quote',entityId:quote.id,fromStatus:quote.status,toStatus:'Converted',userId:req.auth.userId,reason:'Converted to sales order '+number,metadata:{orderId:so.rows[0].id,orderNumber:number}});
-    await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_order',entityId:so.rows[0].id,fromStatus:null,toStatus:'Draft',userId:req.auth.userId,reason:'Converted from quote '+quote.quote_number,metadata:{quoteId:quote.id,quoteNumber:quote.quote_number}});
-    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_quote',entityId:quote.id,action:'convert_to_order',oldValues:{status:quote.status},newValues:{status:'Converted',order_id:so.rows[0].id,order_number:number},client:c});
-    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_order',entityId:so.rows[0].id,action:'convert_from_quote',newValues:{quote_id:quote.id,quote_number:quote.quote_number,order_number:number},client:c});
-    return loadOrder(c,req.auth.companyId,so.rows[0].id);
+    await recordStatus({client:c,companyId:req.auth.companyId,entityType:'sales_quote',entityId:quote.id,fromStatus:quote.status,toStatus:'Converted',userId:req.auth.userId,reason:'Converted to sales order '+soRow.order_number,metadata:{orderId:soRow.id,orderNumber:soRow.order_number}});
+    await logAudit({companyId:req.auth.companyId,userId:req.auth.userId,entityType:'sales_quote',entityId:quote.id,action:'convert_to_order',oldValues:{status:quote.status},newValues:{status:'Converted',order_id:soRow.id,order_number:soRow.order_number},client:c});
+    return loadOrder(c,req.auth.companyId,soRow.id);
   }); res.status(201).json({order:out});
 }catch(e){next(e);}});
 
