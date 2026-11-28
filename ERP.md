@@ -506,3 +506,11 @@ All sensitive actions audited: confirm, cancel, post, void, override, price/disc
 - **2026-11-28**: Fixed quote/SO customer picker not filling field on select; used event delegation on dropdown, mousedown preventDefault, non-absolute dropdown to avoid modal clipping. Pushed/deployed. R3 logged.
 - **2026-11-28**: Added Company Settings quote_validity_days (default 30). Migrated Neon DB with ALTER TABLE; updated schema.sql, company route (safe partial update, validation 0-3650), settings UI field, and New Quotation modal auto-fills expiry from company setting. Existing quotes unchanged. Pushed/deployed. R3 logged.
 - **2026-11-28**: Prevented duplicate form submissions (double-click) for quote/SO/invoice/payment/product create/save modals via form submitting guard. Pushed/deployed. R3 logged.
+
+### 2026-11-28 - Unit cost, CSV import, and automatic invoice due date (approved)
+- Inventory Products: removed Sale price from UI; table shows Unit cost only; New Product form saves \unitCostCents\ (mapped to \products.avg_cost_cents\), \listPriceCents\ kept unchanged in DB/API.
+- Quote/Sales Order product pickers: auto-fill Unit price from product Unit cost (\vg_cost_cents\/\cost_cents\ fallback), not list price; option includes \data-cost\.
+- CSV stock import: sample/columns now \sku,name,category,quantity,unit_cost\; import validates \unit_cost >= 0\, blank keeps existing product unit cost, new product defaults to 0; updates product \vg_cost_cents\ when provided; report includes \unit_cost\.
+- Company Settings: added \invoice_due_days\ (0-3650, default 30) with Neon migration \ADD COLUMN IF NOT EXISTS invoice_due_days INTEGER NOT NULL DEFAULT 30\; schema and company route save/validate it; Settings UI includes “Invoice due (days)”.
+- New Invoice: removed manual Due date field; backend auto-sets \due_date = invoiceDate/today + company.invoice_due_days\ (still accepts explicit \dueDate\ for API compatibility).
+- Files changed: \public/js/app.js\, \server/routes/inventory.js\, \server/routes/company.js\, \server/routes/sales.js\, \db/schema.sql\, \ERP.md\.

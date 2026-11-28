@@ -16,8 +16,8 @@ CREATE TABLE company_settings (
   timezone VARCHAR(100) NOT NULL DEFAULT 'UTC',
   fiscal_year_start_month INTEGER NOT NULL DEFAULT 1,
   quote_validity_days INTEGER NOT NULL DEFAULT 30,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  invoice_due_days INTEGER NOT NULL DEFAULT 30,
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE users (

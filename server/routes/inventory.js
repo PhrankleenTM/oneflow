@@ -20,11 +20,11 @@ router.get("/products", requireAuth, async (req,res,next)=>{ try{
 router.post("/products", requireAuth, canWrite, async (req,res,next)=>{ try{
   const b=req.body; const sku=cleanString(b.sku,100), name=cleanString(b.name,255), type=cleanString(b.type,30);
   if(!sku||!name||!allowedTypes.includes(type)) return res.status(400).json({error:"sku, name, valid type required"});
-  const avgCost = Math.max(0, Math.trunc(toNum(b.avgCostCents,0))); const track = b.trackInventory !== false && type !== 'Service' && type !== 'Non-Inventory';
+  const unitCost = Math.max(0, Math.trunc(toNum(b.unitCostCents!==undefined?b.unitCostCents:b.avgCostCents,0))); const track = b.trackInventory !== false && type !== 'Service' && type !== 'Non-Inventory';
   const r = await query(
     `INSERT INTO products (company_id,sku,name,description,category,uom_id,type,costing_method,avg_cost_cents,list_price_cents,reorder_point,safety_stock,lead_time_days,track_inventory,can_be_sold,can_be_purchased,can_be_manufactured,is_active,created_by,updated_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,'Weighted Average',$8,$9,$10,$11,$12,$13,$14,$15,$16,true,$17,$17) RETURNING *`,
-    [req.user.company_id, sku, name, cleanString(b.description,2000), cleanString(b.category,100), parseId(b.uomId), type, avgCost, Math.max(0,Math.trunc(toNum(b.listPriceCents,0))), toNum(b.reorderPoint,0), toNum(b.safetyStock,0), Math.max(0,Math.trunc(toNum(b.leadTimeDays,0))), track, !!b.canBeSold, !!b.canBePurchased, !!b.canBeManufactured, req.user.id]
+    [req.user.company_id, sku, name, cleanString(b.description,2000), cleanString(b.category,100), parseId(b.uomId), type, unitCost, Math.max(0,Math.trunc(toNum(b.listPriceCents,0))), toNum(b.reorderPoint,0), toNum(b.safetyStock,0), Math.max(0,Math.trunc(toNum(b.leadTimeDays,0))), track, !!b.canBeSold, !!b.canBePurchased, !!b.canBeManufactured, req.user.id]
   );
   await logAudit({companyId:req.user.company_id,userId:req.user.id,entityType:"product",entityId:r.rows[0].id,action:"create",newValues:r.rows[0]});
   res.status(201).json({product:r.rows[0]});
@@ -36,10 +36,11 @@ router.put("/products/:id", requireAuth, canWrite, async (req,res,next)=>{ try{
   if(!cur.rowCount) return res.status(404).json({error:"Product not found"});
   const p=cur.rows[0], b=req.body; const type=b.type?cleanString(b.type,30):p.type;
   if(!allowedTypes.includes(type)) return res.status(400).json({error:"Invalid type"});
+  const unitCost = b.unitCostCents!==undefined ? Math.max(0,Math.trunc(toNum(b.unitCostCents,0))) : (b.avgCostCents!==undefined?Math.max(0,Math.trunc(toNum(b.avgCostCents,0))):p.avg_cost_cents);
   const r=await query(
     `UPDATE products SET sku=$1,name=$2,description=$3,category=$4,type=$5,avg_cost_cents=$6,list_price_cents=$7,reorder_point=$8,safety_stock=$9,lead_time_days=$10,track_inventory=$11,can_be_sold=$12,can_be_purchased=$13,can_be_manufactured=$14,is_active=$15,updated_by=$16,updated_at=NOW()
      WHERE id=$17 AND company_id=$18 RETURNING *`,
-    [cleanString(b.sku,100)||p.sku, cleanString(b.name,255)||p.name, b.description!==undefined?cleanString(b.description,2000):p.description, b.category!==undefined?cleanString(b.category,100):p.category, type, b.avgCostCents!==undefined?Math.max(0,Math.trunc(toNum(b.avgCostCents,0))):p.avg_cost_cents, b.listPriceCents!==undefined?Math.max(0,Math.trunc(toNum(b.listPriceCents,0))):p.list_price_cents, b.reorderPoint!==undefined?toNum(b.reorderPoint,0):p.reorder_point, b.safetyStock!==undefined?toNum(b.safetyStock,0):p.safety_stock, b.leadTimeDays!==undefined?Math.max(0,Math.trunc(toNum(b.leadTimeDays,0))):p.lead_time_days, b.trackInventory!==undefined?!!b.trackInventory:p.track_inventory, b.canBeSold!==undefined?!!b.canBeSold:p.can_be_sold, b.canBePurchased!==undefined?!!b.canBePurchased:p.can_be_purchased, b.canBeManufactured!==undefined?!!b.canBeManufactured:p.can_be_manufactured, b.isActive!==undefined?!!b.isActive:p.is_active, req.user.id, id, req.user.company_id]
+    [cleanString(b.sku,100)||p.sku, cleanString(b.name,255)||p.name, b.description!==undefined?cleanString(b.description,2000):p.description, b.category!==undefined?cleanString(b.category,100):p.category, type, unitCost, b.listPriceCents!==undefined?Math.max(0,Math.trunc(toNum(b.listPriceCents,0))):p.list_price_cents, b.reorderPoint!==undefined?toNum(b.reorderPoint,0):p.reorder_point, b.safetyStock!==undefined?toNum(b.safetyStock,0):p.safety_stock, b.leadTimeDays!==undefined?Math.max(0,Math.trunc(toNum(b.leadTimeDays,0))):p.lead_time_days, b.trackInventory!==undefined?!!b.trackInventory:p.track_inventory, b.canBeSold!==undefined?!!b.canBeSold:p.can_be_sold, b.canBePurchased!==undefined?!!b.canBePurchased:p.can_be_purchased, b.canBeManufactured!==undefined?!!b.canBeManufactured:p.can_be_manufactured, b.isActive!==undefined?!!b.isActive:p.is_active, req.user.id, id, req.user.company_id]
   );
   await logAudit({companyId:req.user.company_id,userId:req.user.id,entityType:"product",entityId:id,action:"update",oldValues:p,newValues:r.rows[0]});
   res.json({product:r.rows[0]});
@@ -135,32 +136,37 @@ router.post('/import-csv', requireAuth, canWrite, async (req,res,next)=>{ try{
     const row=rows[i]||{}; const rowNo=i+1;
     const sku=cleanString(row.sku,100); const name=cleanString(row.name,255); const category=cleanString(row.category,100);
     const qty=toNum(row.quantity);
-    if(!sku){ report.push({row:rowNo,sku,name,category,quantity:row.quantity,status:'error',error:'sku required'}); continue; }
-    if(!name){ report.push({row:rowNo,sku,name,category,quantity:row.quantity,status:'error',error:'name required'}); continue; }
-    if(!Number.isFinite(qty)||qty<=0){ report.push({row:rowNo,sku,name,category,quantity:row.quantity,status:'error',error:'quantity must be > 0'}); continue; }
+    const rawUnitCost = String(row.unit_cost??'').trim().replace(/,/g,'');
+    const hasUnitCost = row.unit_cost!==undefined && row.unit_cost!==null && rawUnitCost!=='';
+    const unitCostNum = hasUnitCost ? Number(rawUnitCost) : null;
+    const unitCost = hasUnitCost ? Math.max(0, Math.trunc(unitCostNum*100)) : null;
+    if(!sku){ report.push({row:rowNo,sku,name,category,quantity:row.quantity,unit_cost:row.unit_cost,status:'error',error:'sku required'}); continue; }
+    if(!name){ report.push({row:rowNo,sku,name,category,quantity:row.quantity,unit_cost:row.unit_cost,status:'error',error:'name required'}); continue; }
+    if(!Number.isFinite(qty)||qty<=0){ report.push({row:rowNo,sku,name,category,quantity:row.quantity,unit_cost:row.unit_cost,status:'error',error:'quantity must be > 0'}); continue; }
+    if(hasUnitCost && (!Number.isFinite(unitCostNum) || unitCostNum<0)){ report.push({row:rowNo,sku,name,category,quantity:row.quantity,unit_cost:row.unit_cost,status:'error',error:'unit_cost must be >= 0'}); continue; }
     try{
       await withTransaction(async client=>{
         let p=await client.query('SELECT * FROM products WHERE company_id=$1 AND lower(sku)=lower($2) LIMIT 1',[req.user.company_id,sku]);
         let action='updated';
         if(!p.rowCount){
           const ins=await client.query(
-            "INSERT INTO products (company_id,sku,name,description,category,type,costing_method,avg_cost_cents,list_price_cents,reorder_point,safety_stock,lead_time_days,track_inventory,can_be_sold,can_be_purchased,can_be_manufactured,is_active,created_by,updated_by) VALUES ($1,$2,$3,'',$4,'Finished Good','Weighted Average',0,0,0,0,0,true,true,false,false,true,$5,$5) RETURNING *",
-            [req.user.company_id,sku,name,category,req.user.id]
+            "INSERT INTO products (company_id,sku,name,description,category,type,costing_method,avg_cost_cents,list_price_cents,reorder_point,safety_stock,lead_time_days,track_inventory,can_be_sold,can_be_purchased,can_be_manufactured,is_active,created_by,updated_by) VALUES ($1,$2,$3,'',$4,'Finished Good','Weighted Average',$5,0,0,0,0,true,true,false,false,true,$6,$6) RETURNING *",
+            [req.user.company_id,sku,name,category,unitCost??0,req.user.id]
           );
           p=ins; action='created';
-          await logAudit({companyId:req.user.company_id,userId:req.user.id,entityType:'product',entityId:ins.rows[0].id,action:'create',newValues:{sku,name,category,source:'csv_import'}});
+          await logAudit({companyId:req.user.company_id,userId:req.user.id,entityType:'product',entityId:ins.rows[0].id,action:'create',newValues:{sku,name,category,unit_cost_cents:unitCost??0,source:'csv_import'}});
         } else {
           const cur=p.rows[0];
-          const upd=await client.query('UPDATE products SET name=$1,category=$2,updated_by=$3,updated_at=NOW() WHERE id=$4 AND company_id=$5 RETURNING *',[name,category,req.user.id,cur.id,req.user.company_id]);
+          const upd=await client.query('UPDATE products SET name=$1,category=$2,avg_cost_cents=COALESCE($3,avg_cost_cents),updated_by=$4,updated_at=NOW() WHERE id=$5 AND company_id=$6 RETURNING *',[name,category,unitCost,req.user.id,cur.id,req.user.company_id]);
           p=upd;
-          await logAudit({companyId:req.user.company_id,userId:req.user.id,entityType:'product',entityId:cur.id,action:'update',oldValues:{name:cur.name,category:cur.category},newValues:{name,category,source:'csv_import'}});
+          await logAudit({companyId:req.user.company_id,userId:req.user.id,entityType:'product',entityId:cur.id,action:'update',oldValues:{name:cur.name,category:cur.category,avg_cost_cents:cur.avg_cost_cents},newValues:{name,category,avg_cost_cents:upd.rows[0].avg_cost_cents,source:'csv_import'}});
         }
         const prod=p.rows[0];
         await postMovement({companyId:req.user.company_id,userId:req.user.id,productId:prod.id,warehouseId,movementType:'Adjustment',quantity:qty,referenceType:'CSV Import',referenceId:sku,reasonCode:'csv_import',notes:'CSV stock import',client});
-        report.push({row:rowNo,sku,name,category,quantity:qty,status:'ok',action,productId:prod.id});
+        report.push({row:rowNo,sku,name,category,quantity:qty,unit_cost:row.unit_cost,status:'ok',action,productId:prod.id});
       });
     }catch(err){
-      report.push({row:rowNo,sku,name,category,quantity:row.quantity,status:'error',error:err.message||'failed'});
+      report.push({row:rowNo,sku,name,category,quantity:row.quantity,unit_cost:row.unit_cost,status:'error',error:err.message||'failed'});
     }
   }
   const ok=report.filter(r=>r.status==='ok').length;

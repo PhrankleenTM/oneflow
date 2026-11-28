@@ -430,8 +430,14 @@ router.post('/invoices', requireAuth, requireRole('Admin','Manager','Finance'), 
     if(!customerId) throw bad('Customer required');
     const calc={subtotal:lines.reduce((a,l)=>a+l.lineSubtotal,0),discount:lines.reduce((a,l)=>a+l.lineDiscount,0),tax:lines.reduce((a,l)=>a+l.lineTax,0),total:lines.reduce((a,l)=>a+l.lineTotal,0)};
     const number=await nextDocumentNumber({client:c,companyId:req.auth.companyId,docType:'INV'});
+    const co=await c.query('SELECT invoice_due_days,currency FROM company_settings WHERE id=$1',[req.auth.companyId]);
+    const invDate=b.invoiceDate?new Date(b.invoiceDate):new Date();
+    const baseDate=Number.isNaN(invDate.getTime())?new Date():invDate;
+    const dueDays=Math.max(0,Math.min(3650,parseInt(co.rows[0]?.invoice_due_days??30,10)||0));
+    const due=new Date(baseDate); due.setDate(due.getDate()+dueDays);
+    const dueDate=b.dueDate||due.toISOString().slice(0,10);
     const inv=await c.query(`INSERT INTO sales_invoices (company_id,invoice_number,sales_order_id,customer_id,status,invoice_date,due_date,currency,notes,subtotal_cents,discount_cents,tax_cents,total_cents,amount_paid_cents,balance_due_cents,created_by,posted_by,posted_at)
-      VALUES ($1,$2,$3,$4,'Posted',COALESCE($5::date,CURRENT_DATE),$6::date,$7,$8,$9,$10,$11,$12,0,$12,$13,$13,NOW()) RETURNING *`,[req.auth.companyId,number,orderId||null,customerId,b.invoiceDate||null,b.dueDate||null,b.currency||so?.currency||'USD',b.notes||'',calc.subtotal,calc.discount,calc.tax,calc.total,req.auth.userId]);
+      VALUES ($1,$2,$3,$4,'Posted',COALESCE($5::date,CURRENT_DATE),$6::date,$7,$8,$9,$10,$11,$12,0,$12,$13,$13,NOW()) RETURNING *`,[req.auth.companyId,number,orderId||null,customerId,b.invoiceDate||null,dueDate,b.currency||so?.currency||co.rows[0]?.currency||'USD',b.notes||'',calc.subtotal,calc.discount,calc.tax,calc.total,req.auth.userId]);
     for(const l of lines){ await c.query(`INSERT INTO sales_invoice_lines (company_id,invoice_id,sales_order_line_id,product_id,description,quantity,unit_price_cents,discount_percent,tax_percent,line_subtotal_cents,line_discount_cents,line_tax_cents,line_total_cents)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[req.auth.companyId,inv.rows[0].id,l.solId||null,l.productId,l.description||'',l.qty,l.unit,l.discPct,l.taxPct,l.lineSubtotal,l.lineDiscount,l.lineTax,l.lineTotal]); if(l.solId) await c.query('UPDATE sales_order_lines SET invoiced_qty=invoiced_qty+$1 WHERE id=$2',[l.qty,l.solId]); }
     if(orderId){ const so2=await loadOrder(c,req.auth.companyId,orderId); const allInv=so2.lines.every(l=>roundQty(Number(l.invoiced_qty))>=roundQty(Number(l.quantity))-0.0001); const anyInv=so2.lines.some(l=>Number(l.invoiced_qty)>0); const st=allInv?'Invoiced':anyInv?'Partially Invoiced':so2.status; if(st!==so2.status) await c.query('UPDATE sales_orders SET status=$1,updated_at=NOW() WHERE id=$2',[st,orderId]); }
