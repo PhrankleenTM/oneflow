@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OneFlow</title>
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/favicon-180.png" />
+  <link rel="stylesheet" href="/css/fonts.css" />
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+<div id="app" data-theme="dark">
+  <section id="login-view" class="login-view hidden">
+    <div class="login-wrap">
+        <div class="login-brand"><img class="login-logo" src="/icons/icon-light-bg.png" alt="OneFlow logo" width="36" height="36" data-logo><span>OneFlow</span></div>
+      <div class="login-card panel">
+        <h1>Sign in</h1>
+        <p class="muted">Access your workspace</p>
+        <form id="login-form" class="stack">
+          <label class="field"><span>Email</span><input name="email" type="email" required value="admin@oneflow.local"></label>
+          <label class="field"><span>Password</span><input name="password" type="password" required value="Admin123!"></label>
+          <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+          <p id="login-error" class="form-error hidden"></p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <section id="shell-view" class="shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="home-btn" class="brand-btn" title="Dashboard">
+          <img class="brand-logo" src="/icons/icon-light-bg.png" alt="OneFlow" width="32" height="32" data-logo>
+          <span class="brand-name">OneFlow</span>
+        </button>
+      </div>
+      <div class="topbar-right">
+        <button id="theme-toggle" class="icon-btn" title="Toggle theme" aria-label="Toggle light and dark theme"><i data-lucide="sun-moon"></i></button>
+        <div class="user-menu" id="user-menu">
+          <button id="user-menu-btn" class="user-menu-btn" aria-haspopup="menu" aria-expanded="false">
+            <span class="avatar" id="user-avatar">A</span>
+            <span class="user-meta"><span id="user-name" class="user-name">User</span><span id="user-role" class="user-role">Role</span></span>
+            <i data-lucide="chevron-down"></i>
+          </button>
+          <div id="user-dropdown" class="dropdown hidden" role="menu">
+            <button class="dropdown-item" data-settings="company"><i data-lucide="building-2"></i><span>Company Settings</span></button>
+            <button class="dropdown-item" data-settings="users"><i data-lucide="users"></i><span>User Management</span></button>
+            <div class="dropdown-sep"></div>
+            <button class="dropdown-item danger" id="logout-btn"><i data-lucide="log-out"></i><span>Log out</span></button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="main">
+      <section id="dashboard-view" class="view">
+        <div class="dashboard-head">
+          <div>
+            <h1>Dashboard</h1>
+            <p class="muted">Select a module to get started.</p>
+          </div>
+        </div>
+        <div class="module-grid" id="module-grid"></div>
+      </section>
+
+      <section id="module-view" class="view hidden">
+        <div class="module-head">
+          <div class="module-head-left">
+            <button id="back-dashboard" class="icon-btn" aria-label="Back to dashboard"><i data-lucide="arrow-left"></i></button>
+            <div>
+              <p class="eyebrow" id="module-eyebrow">Module</p>
+              <h1 id="module-title">Module</h1>
+            </div>
+          </div>
+          <div id="module-head-actions"></div>
+        </div>
+        <nav class="module-tabs" id="module-nav" aria-label="Module sections"></nav>
+        <div class="module-content" id="module-content"></div>
+      </section>
+
+      <section id="settings-view" class="view hidden">
+        <div class="module-head">
+          <div class="module-head-left">
+            <button id="back-settings" class="icon-btn" aria-label="Back to dashboard"><i data-lucide="arrow-left"></i></button>
+            <div>
+              <p class="eyebrow">Settings</p>
+              <h1 id="settings-title">Settings</h1>
+            </div>
+          </div>
+        </div>
+        <nav class="module-tabs" id="settings-nav" aria-label="Settings sections"></nav>
+        <div class="module-content" id="settings-content"></div>
+      </section>
+    </main>
+  </section>
+
+  <div id="modal" class="modal hidden"><div class="modal-card panel" id="modal-card"></div></div>
+  <div id="page-loading" class="page-loading hidden" aria-hidden="true"><div class="page-loading-card"><span class="spinner" aria-hidden="true"></span><span id="page-loading-text">Loading...</span></div></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+</div>
+<script src="/js/api.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>

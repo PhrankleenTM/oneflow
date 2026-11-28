@@ -1,0 +1,537 @@
+const $=id=>document.getElementById(id);
+const S={user:null,company:null,route:{name:'dashboard',module:null,tab:null},cache:{}};
+const fmtMoney=(c,cur=S.company?.currency||'USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency:cur}).format((Number(c)||0)/100);
+const fmtQty=n=>Number(n||0).toLocaleString(undefined,{maximumFractionDigits:3});
+const fmtDate=d=>{ if(!d) return '-'; const dt=new Date(d); return Number.isNaN(dt.getTime())?'-':dt.toLocaleString(undefined,{year:'numeric',month:'short',day:'2-digit',hour:'2-digit','minute':'2-digit'}); };
+const CURRENCIES = (()=>{ try{ const codes=Intl.supportedValuesOf('currency'); const dn=new Intl.DisplayNames(['en'],{type:'currency'}); return codes.map(c=>({code:c,name:dn.of(c)||c})).sort((a,b)=>a.code.localeCompare(b.code)); }catch{ return [{code:'USD',name:'US Dollar'},{code:'NGN',name:'Nigerian Naira'},{code:'EUR',name:'Euro'},{code:'GBP','name':'British Pound'}]; } })();
+function currencyOptions(sel){ return CURRENCIES.map(c=>'<option value="'+esc(c.code)+'"'+(c.code===sel?' selected':'')+'>'+esc(c.code+' - '+c.name)+'</option>').join(''); }
+function loadingBlock(label='Loading...'){ return '<div class="panel section loading-block"><span class="spinner" aria-hidden="true"></span><span>'+esc(label)+'</span></div>'; }
+function pageLoading(show,label='Loading...'){ const el=$('page-loading'), t=$('page-loading-text'); if(!el) return; if(t) t.textContent=label; el.classList.toggle('hidden',!show); el.setAttribute('aria-hidden', show?'false':'true'); }
+function setBusy(btn,busy,label){ if(!btn) return ()=>{}; if(busy){ if(!btn.dataset.orig) btn.dataset.orig=btn.innerHTML; btn.disabled=true; btn.setAttribute('aria-busy','true'); btn.innerHTML='<span class="loading-inline"><span class="spinner spinner-sm" aria-hidden="true"></span><span>'+esc(label||'Loading...')+'</span></span>'; icons(); }
+  else { btn.disabled=false; btn.removeAttribute('aria-busy'); if(btn.dataset.orig){ btn.innerHTML=btn.dataset.orig; delete btn.dataset.orig; icons(); } }
+  return ()=>setBusy(btn,false); }
+async function withLoading(fn,label){ pageLoading(true,label); try{ return await fn(); } finally { pageLoading(false); } }
+async function downloadDoc(path, filename){
+  try{
+    pageLoading(true,'Generating PDF...');
+    const headers={}; const token=API.getToken(); if(token) headers.Authorization='Bearer '+token;
+    const res=await fetch(path,{headers});
+    if(!res.ok){ let msg='Download failed'; try{ const j=await res.json(); msg=j.error||msg; }catch{} throw new Error(msg); }
+    const blob=await res.blob(); const url=URL.createObjectURL(blob);
+    const a=document.createElement('a'); a.href=url; a.download=filename||'document.pdf'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),1500);
+  }catch(e){ toast(e.message,1); } finally { pageLoading(false); }
+}
+
+
+const esc=(s='')=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const icon=(n,c='')=>'<i data-lucide="'+esc(n)+'"'+(c?' class="'+esc(c)+'"':'')+'></i>';
+function icons(){ if(window.lucide) window.lucide.createIcons({attrs:{'stroke-width':1.8}}); }
+function toast(msg,err){ const t=$('toast'); t.textContent=msg; t.className='toast'+(err?' error':''); t.classList.remove('hidden'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.add('hidden'),2800); }
+function pill(s){ const v=String(s||'-'); const k=v.toLowerCase(); const cls=/paid|posted|received|confirmed|active|accepted|delivered|fulfilled|complete/.test(k)?' pill-ok':/draft|pending|partial|sent|processing/.test(k)?' pill-warn':/cancel|void|reject|overdue|inactive|fail|error/.test(k)?' pill-danger':' pill-neutral'; return '<span class="pill'+cls+'"><span>'+esc(v)+'</span></span>'; }
+function modal(title,body){ $('modal-card').innerHTML='<div class="modal-head"><h3>'+esc(title)+'</h3><button class="icon-btn" id="modal-x" aria-label="Close dialog">'+icon('x')+'</button></div><div>'+body+'</div>'; $('modal').classList.remove('hidden'); icons(); $('modal-x').onclick=closeModal; $('modal').onclick=e=>{ if(e.target.id==='modal') closeModal(); }; document.addEventListener('keydown', modal._esc = function(e){ if(e.key==='Escape') closeModal(); }, {once:true}); }
+function closeModal(){ $('modal').classList.add('hidden'); $('modal-card').innerHTML=''; document.removeEventListener('keydown', modal._esc||(()=>{})); }
+
+const MODULES=[
+  {key:'sales',label:'Sales',icon:'trending-up',desc:'Quotes, orders, deliveries, invoices, payments, customers, and pricing.',tabs:[
+    {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'quotes',label:'Quotations',icon:'file-text'},{key:'orders',label:'Sales Orders',icon:'clipboard-list'},
+    {key:'deliveries',label:'Deliveries',icon:'truck'},{key:'invoices',label:'Invoices',icon:'receipt'},{key:'payments',label:'Payments',icon:'banknote'},
+    {key:'customers',label:'Customers',icon:'contact'},{key:'pricelists',label:'Pricelists',icon:'tags'}
+  ]},
+  {key:'inventory',label:'Inventory',icon:'boxes',desc:'Products, stock levels, warehouses, receipts, adjustments, and movements.',tabs:[
+    {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'products',label:'Products',icon:'package'},{key:'stock',label:'Stock Levels',icon:'layers'},
+    {key:'receipts',label:'Receipts',icon:'package-plus'},{key:'deliveries',label:'Delivery Ops',icon:'package-check'},{key:'adjustments',label:'Adjustments',icon:'sliders-horizontal'},
+    {key:'movements',label:'Movements',icon:'history'},{key:'import',label:'Import Stock',icon:'upload'},{key:'warehouses',label:'Warehouses',icon:'warehouse'}
+  ]},
+  {key:'purchase',label:'Purchase',icon:'shopping-cart',desc:'Suppliers, RFQs/POs, goods receipts, and replenishment.',tabs:[
+    {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'orders',label:'Purchase Orders',icon:'shopping-bag'},{key:'receipts',label:'Goods Receipts',icon:'package-check'},
+    {key:'suppliers',label:'Suppliers',icon:'building'},{key:'replenish',label:'Replenishment',icon:'refresh-cw'}
+  ]},
+  {key:'manufacturing',label:'Manufacturing',icon:'factory',desc:'Bills of materials, work orders, and production planning.',tabs:[
+    {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'boms',label:'Bills of Materials',icon:'git-branch'},{key:'workorders',label:'Work Orders',icon:'hammer'},
+    {key:'planning',label:'Planning',icon:'calendar-clock'}
+  ]},
+  {key:'reports',label:'Reports',icon:'chart-column',desc:'Sales, inventory, purchasing, and operational reports.',tabs:[
+    {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'sales',label:'Sales Reports',icon:'trending-up'},{key:'inventory',label:'Inventory Reports',icon:'boxes'},
+    {key:'purchase',label:'Purchase Reports',icon:'shopping-cart'}
+  ]}
+];
+
+function getModule(k){ return MODULES.find(m=>m.key===k); }
+function logoForTheme(t){ return t==='dark' ? '/icons/icon-dark-bg.png' : '/icons/icon-light-bg.png'; }
+function syncThemeLogos(t){ document.querySelectorAll('[data-logo]').forEach(img=>{ img.src=logoForTheme(t); }); }
+function applyTheme(t){ document.getElementById('app').dataset.theme=t; syncThemeLogos(t); }
+function preferredTheme(){ const saved=localStorage.getItem('oneflow-theme'); if(saved==='light'||saved==='dark') return saved; return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; }
+function setTheme(t,save=true){ applyTheme(t); if(save) localStorage.setItem('oneflow-theme',t); icons(); }
+function initTheme(){
+  applyTheme(preferredTheme()); icons();
+  const mq=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
+  if(mq) mq.addEventListener('change',e=>{ if(!localStorage.getItem('oneflow-theme')) applyTheme(e.matches?'dark':'light'); });
+  $('theme-toggle').onclick=()=>{ const cur=document.getElementById('app').dataset.theme; setTheme(cur==='dark'?'light':'dark',true); };
+}
+
+async function refreshCompany(){ try{ const r=await API.get('/api/company'); if(r.company) S.company=r.company; }catch{} }
+async function boot(){
+  initTheme(); bind();
+  if(!API.getToken()){ $('login-view').classList.remove('hidden'); icons(); return; }
+  pageLoading(true,'Loading workspace...');
+  try{
+    const me=await API.get('/api/auth/me'); S.user=me.user; S.company=me.company;
+    await refreshCompany();
+    $('login-view').classList.add('hidden'); $('shell-view').classList.remove('hidden');
+    $('user-name').textContent=S.user.fullName; $('user-role').textContent=S.user.role; $('user-avatar').textContent=(S.user.fullName||'U').slice(0,1).toUpperCase();
+    await routeTo('dashboard');
+  }catch{ API.setToken(null); $('login-view').classList.remove('hidden'); icons(); }
+  finally{ pageLoading(false); }
+}
+
+function bind(){
+  $('login-form').onsubmit=async e=>{ e.preventDefault(); $('login-error').classList.add('hidden'); const fd=new FormData(e.target); const btn=e.target.querySelector('button[type="submit"]'); setBusy(btn,true,'Signing in...');
+    try{ const r=await API.post('/api/auth/login',{email:fd.get('email'),password:fd.get('password')}); API.setToken(r.token); await boot(); }
+    catch(err){ $('login-error').textContent=err.message; $('login-error').classList.remove('hidden'); }
+    finally{ setBusy(btn,false); }
+  };
+  $('home-btn').onclick=()=>$('dashboard-view').classList.contains('hidden')?routeTo('dashboard'):null;
+  $('back-dashboard').onclick=()=>routeTo('dashboard');
+  $('back-settings').onclick=()=>routeTo('dashboard');
+  $('logout-btn').onclick=()=>{ API.setToken(null); location.reload(); };
+  const menu=$('user-menu'), btn=$('user-menu-btn'), dd=$('user-dropdown');
+  btn.onclick=e=>{ e.stopPropagation(); dd.classList.toggle('hidden'); btn.setAttribute('aria-expanded', dd.classList.contains('hidden')?'false':'true'); };
+  document.addEventListener('click',e=>{ if(!menu.contains(e.target)){ dd.classList.add('hidden'); btn.setAttribute('aria-expanded','false'); } });
+  dd.querySelectorAll('[data-settings]').forEach(b=>b.onclick=()=>{ dd.classList.add('hidden'); routeTo('settings',b.dataset.settings); });
+  document.addEventListener('click',e=>{ const dl=e.target.closest('[data-dl]'); if(!dl) return; e.preventDefault(); e.stopPropagation(); downloadDoc(dl.dataset.dl, dl.dataset.dlname); });
+}
+
+function routeTo(name,arg){
+  S.route={name,module:name==='module'?arg.module:null,tab:name==='module'?arg.tab:name==='settings'?arg:null};
+  ['dashboard-view','module-view','settings-view'].forEach(id=>$(id).classList.add('hidden'));
+  if(name==='dashboard'){ $('dashboard-view').classList.remove('hidden'); renderDashboard(); }
+  if(name==='module'){ $('module-view').classList.remove('hidden'); renderModule(arg.module,arg.tab); }
+  if(name==='settings'){ $('settings-view').classList.remove('hidden'); renderSettings(arg); }
+  icons();
+}
+
+async function renderDashboard(){
+  const counts=await getCounts();
+  $('module-grid').innerHTML=MODULES.map(m=>{
+    const c=counts[m.key]; const foot=c?c:'Open module';
+    return '<button type="button" class="module-card panel" data-module="'+m.key+'"><div class="module-card-icon">'+icon(m.icon)+'</div><h3>'+esc(m.label)+'</h3><p>'+esc(m.desc)+'</p><div class="module-card-foot">'+icon('arrow-right')+'<span>'+esc(foot)+'</span></div></button>';
+  }).join('');
+  $('module-grid').querySelectorAll('[data-module]').forEach(el=>el.onclick=()=>routeTo('module',{module:el.dataset.module,tab:getModule(el.dataset.module).tabs[0].key}));
+  icons();
+}
+
+async function getCounts(){
+  try{
+    const [s,so,st,po]=await Promise.all([API.get('/api/sales/summary').catch(()=>null),API.get('/api/sales/orders').catch(()=>({orders:[]})),API.get('/api/inventory/stock').catch(()=>({stock:[]})),API.get('/api/purchase/orders').catch(()=>({orders:[]}))]);
+    const low=(st.stock||[]).filter(x=>Number(x.available_qty??x.available??0)<=0).length;
+    return {sales:(s?.ordersOpen??(so.orders||[]).length)+' open orders',inventory:(st.stock||[]).length+' stock rows, '+low+' low',purchase:(po.orders||[]).filter(p=>['Draft','Confirmed','Partially Received'].includes(p.status)).length+' open POs',manufacturing:'Planned',reports:'View reports'};
+  }catch{return {};}
+}
+
+async function renderModule(key,tab){
+  const m=getModule(key); if(!m) return routeTo('dashboard');
+  const t=m.tabs.find(x=>x.key===tab)?tab:m.tabs[0].key;
+  S.route={name:'module',module:key,tab:t};
+  $('module-eyebrow').textContent='Module'; $('module-title').textContent=m.label;
+  $('module-nav').innerHTML=m.tabs.map(x=>'<button class="nav-item '+(x.key===t?'active':'')+'" data-tab="'+x.key+'">'+icon(x.icon)+'<span>'+esc(x.label)+'</span></button>').join('');
+  $('module-nav').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>renderModule(key,b.dataset.tab));
+  $('module-head-actions').innerHTML='';
+  const c=$('module-content'); c.innerHTML=loadingBlock('Loading '+esc(m.label)+'...'); icons();
+  try{
+    if(key==='sales') await renderSales(t,c);
+    else if(key==='inventory') await renderInventory(t,c);
+    else if(key==='purchasing') await renderPurchase(t,c);
+    else if(key==='manufacturing') await renderManufacturing(t,c);
+    else if(key==='reports') await renderReports(t,c);
+  }catch(e){ c.innerHTML='<div class="panel section"><div class="form-error">'+esc(e.message)+'</div></div>'; }
+  icons();
+}
+
+async function renderSales(tab,c){
+  if(tab==='overview'){
+    const [sum,orders]=await Promise.all([API.get('/api/sales/summary'),API.get('/api/sales/orders')]);
+    c.innerHTML='<div class="stats">'+stat('Open orders',sum.ordersOpen||0,'Orders in progress')+stat('Quotes',sum.quotesTotal||0,'All quotations')+stat('Receivables',fmtMoney(sum.receivablesCents||0),'Outstanding balance')+stat('Deliveries',sum.deliveriesToInvoice||0,'Posted deliveries')+'</div><div class="panel section"><div class="content-head"><h2>Recent Sales Orders</h2><div class="muted">Click a row for details</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Order</th><th>Customer</th><th>Date</th><th>Status</th><th class="right">Total</th></tr></thead><tbody>'+tbl((orders.orders||[]).slice(0,8),o=>'<tr class="clickable" data-view-so="'+o.id+'"><td><code>'+esc( (o.so_number||o.order_number) )+'</code></td><td>'+esc(o.customer_name)+'</td><td>'+fmtDate(o.order_date||o.created_at)+'</td><td>'+pill(o.status)+'</td><td class="right">'+fmtMoney(o.total_cents)+'</td></tr>',5)+'</tbody></table></div></div>';
+    c.querySelectorAll('[data-view-so]').forEach(r=>r.onclick=()=>openOrderDetail(Number(r.dataset.viewSo)));
+    return;
+  }
+  if(tab==='quotes') return salesQuotes(c);
+  if(tab==='orders') return salesOrders(c);
+  if(tab==='deliveries') return salesDeliveries(c);
+  if(tab==='invoices') return salesInvoices(c);
+  if(tab==='payments') return salesPayments(c);
+  if(tab==='customers') return salesCustomers(c);
+  if(tab==='pricelists') return salesPricelists(c);
+}
+function stat(l,v,s){ return '<div class="stat panel"><div class="stat-label">'+esc(l)+'</div><div class="stat-value">'+esc(String(v))+'</div><div class="stat-sub">'+esc(s||'')+'</div></div>'; }
+function tbl(rows,fn,n){ return rows.length?rows.map(fn).join(''):'<tr><td colspan="'+n+'" class="empty">No records found.</td></tr>'; }
+
+async function salesCustomers(c){
+  const r=await API.get('/api/sales/customers'); const rows=r.customers||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="add-cust">'+icon('plus')+'New Customer</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Customers</h2><div class="muted">'+rows.length+' records</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Terms</th><th>Status</th></tr></thead><tbody>'+tbl(rows,x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.email||'-')+'</td><td>'+esc(x.phone||'-')+'</td><td>'+esc(x.payment_terms||'-')+'</td><td>'+pill(x.is_active===false?'Inactive':'Active')+'</td></tr>',5)+'</tbody></table></div></div>';
+  $('add-cust').onclick=()=>{ modal('New Customer','<form id="cust-f" class="form-grid"><label class="field"><span>Name</span><input name="name" required></label><label class="field"><span>Email</span><input name="email"></label><label class="field"><span>Phone</span><input name="phone"></label><label class="field"><span>Payment terms</span><input name="paymentTerms" value="Due on receipt"></label><label class="field full"><span>Billing address</span><textarea name="billingAddress" rows="2"></textarea></label><div class="full toolbar"><button class="btn btn-primary" type="submit">Save</button></div></form>'); setTimeout(()=>{ const f=$('cust-f'); if(!f) return; f.onsubmit=async e=>{ e.preventDefault(); const btn=f.querySelector('button[type="submit"]'); const fd=new FormData(f); setBusy(btn,true,'Saving...'); try{ await API.post('/api/sales/customers',Object.fromEntries(fd.entries())); closeModal(); toast('Customer created'); renderModule('sales','customers'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } }; },0); };
+}
+
+async function salesPricelists(c){
+  const r=await API.get('/api/sales/pricelists'); const rows=r.pricelists||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="add-pl">'+icon('plus')+'New Pricelist</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Pricelists</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Currency</th><th>Status</th></tr></thead><tbody>'+tbl(rows,x=>'<tr><td><strong>'+esc(x.name)+'</strong></td><td>'+esc(x.currency)+'</td><td>'+pill(x.is_active===false?'Inactive':'Active')+'</td></tr>',3)+'</tbody></table></div></div>';
+  $('add-pl').onclick=()=>{ modal('New Pricelist','<form id="pl-f" class="form-grid"><label class="field"><span>Name</span><input name="name" required></label><label class="field"><span>Currency</span><input name="currency" value="USD"></label><div class="full"><button class="btn btn-primary">Save</button></div></form>'); setTimeout(()=>{ const f=$('pl-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const fd=new FormData(f); try{await API.post('/api/sales/pricelists',Object.fromEntries(fd.entries())); closeModal(); toast('Pricelist created'); renderModule('sales','pricelists');}catch(err){toast(err.message,1)}} },0); };
+}
+
+async function salesQuotes(c){
+  const [qR,cR,pR]=await Promise.all([API.get('/api/sales/quotes'),API.get('/api/sales/customers'),API.get('/api/inventory/products')]);
+  const quotes=qR.quotes||[], customers=cR.customers||[], products=(pR.products||[]).filter(p=>p.can_be_sold!==false);
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="new-quote">'+icon('plus')+'New Quotation</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Quotations</h2><div class="muted">'+quotes.length+' records - click a row for details</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Quote</th><th>Customer</th><th>Date</th><th>Status</th><th class="right">Total</th><th></th></tr></thead><tbody>'+tbl(quotes,q=>'<tr class="clickable" data-view-quote="'+q.id+'"><td><code>'+esc(q.quote_number)+'</code></td><td>'+esc(q.customer_name)+'</td><td>'+fmtDate(q.quote_date||q.created_at)+'</td><td>'+pill(q.status)+'</td><td class="right">'+fmtMoney(q.total_cents)+'</td><td class="row-actions">'+(q.status==='Draft'?'<button class="btn btn-sm btn-ghost" data-accept-q="'+q.id+'">Accept</button>':'')+(q.status!=='Converted'?'<button class="btn btn-sm btn-ghost" data-convert-q="'+q.id+'">To Order</button>':'')+'</td></tr>',6)+'</tbody></table></div></div>';
+  $('new-quote').onclick=()=>openQuoteModal(customers,products);
+  c.querySelectorAll('[data-accept-q]').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation(); try{await API.post('/api/sales/quotes/'+b.dataset.acceptQ+'/status',{status:'Accepted'}); toast('Quote accepted'); renderModule('sales','quotes');}catch(err){toast(err.message,1)} });
+  c.querySelectorAll('[data-convert-q]').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation(); try{await API.post('/api/sales/quotes/'+b.dataset.convertQ+'/convert',{}); toast('Converted to sales order'); renderModule('sales','orders');}catch(err){toast(err.message,1)} });
+  c.querySelectorAll('[data-view-quote]').forEach(r=>r.onclick=(e)=>{ if(e.target.closest('button')) return; openQuoteDetail(Number(r.dataset.viewQuote)); });
+}
+function customerPicker(customers, inputId, hiddenId, boxId, newWrapId){
+  const list=Array.isArray(customers)?customers.slice():[];
+  const wrap=(id,ph,v='')=>'<label class="field"><span>'+esc(ph)+'</span><input id="'+id+'" value="'+esc(v)+'"></label>';
+  const showNew=(show,name)=>{ const nw=$(newWrapId), ni=$(newWrapId+'-name'); if(!nw) return; nw.style.display=show?'grid':'none'; if(ni){ ni.required=!!show; if(name && !ni.value) ni.value=name; } if(!show){ ['email','phone','terms'].forEach(k=>{const el=$(newWrapId+'-'+k); if(el) el.value=k==='terms'?'Due on receipt':'';}); if(ni) ni.value=''; } };
+  return {
+    html:'<div class="field full" style="position:relative"><span>Customer</span><input id="'+inputId+'" autocomplete="off" placeholder="Search existing or type new customer name" required><input type="hidden" id="'+hiddenId+'"><div id="'+boxId+'" class="panel" style="display:none;position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:220px;overflow:auto;padding:6px"></div></div>'
+      +'<div id="'+newWrapId+'" class="form-grid full" style="display:none;margin-top:-4px">'+wrap(newWrapId+'-name','Customer name')+wrap(newWrapId+'-email','Email')+wrap(newWrapId+'-phone','Phone')+wrap(newWrapId+'-terms','Payment terms','Due on receipt')+'</div>',
+    bind(){
+      const inp=$(inputId), hid=$(hiddenId), box=$(boxId);
+      const render=q=>{ const ql=(q||'').toLowerCase().trim(); const matches=list.filter(c=>!ql||String(c.name||'').toLowerCase().includes(ql)).slice(0,8);
+        box.innerHTML=matches.map(c=>'<button type="button" class="nav-item" style="width:100%;justify-content:flex-start" data-pick-cust="'+c.id+'">'+esc(c.name)+'</button>').join('')
+          +'<button type="button" class="nav-item" style="width:100%;justify-content:flex-start" data-pick-cust="__new__">'+icon('plus')+'<span>Add new customer'+(ql?': '+esc(q):'')+'</span></button>';
+        box.style.display='block'; icons();
+        box.querySelectorAll('[data-pick-cust]').forEach(b=>b.onclick=()=>{ const v=b.dataset.pickCust; if(v==='__new__'){ hid.value=''; showNew(true,inp.value.trim()); box.style.display='none'; return; } const c=list.find(x=>String(x.id)===String(v)); hid.value=v; inp.value=c?c.name:''; showNew(false); box.style.display='none'; });
+      };
+      inp.onfocus=()=>render(inp.value); inp.oninput=()=>{ hid.value=''; showNew(false); render(inp.value); }; inp.onblur=()=>setTimeout(()=>{ if(box) box.style.display='none'; },160);
+    },
+    async resolve(){
+      const hid=$(hiddenId), inp=$(inputId); if(hid.value) return Number(hid.value);
+      const typed=(inp.value||'').trim(); const nw=$(newWrapId); if(nw.style.display!=='grid') showNew(true,typed);
+      const name=($(newWrapId+'-name')?.value||typed).trim(); if(!name) throw new Error('Customer name required');
+      const payload={name,email:($(newWrapId+'-email')?.value||'').trim(),phone:($(newWrapId+'-phone')?.value||'').trim(),paymentTerms:($(newWrapId+'-terms')?.value||'').trim()||'Due on receipt'};
+      const r=await API.post('/api/sales/customers',payload); const c=r.customer||r; if(!c?.id) throw new Error('Customer create failed');
+      list.push(c); hid.value=c.id; inp.value=c.name; showNew(false); return Number(c.id);
+    }
+  };
+}
+function openQuoteModal(customers,products){
+  const cp=customerPicker(customers,'q-cust','q-cust-id','q-cust-box','q-cust-new');
+  modal('New Quotation','<form id="q-f" class="stack"><div class="form-grid">'+cp.html+'<label class="field"><span>Expiry</span><input type="date" name="expiryDate"></label></div><div class="form-grid"><label class="field"><span>Product</span><select name="productId" required>'+products.map(p=>'<option value="'+p.id+'" data-price="'+(p.list_price_cents||p.sale_price_cents||0)+'">'+esc(p.sku+' - '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Qty</span><input name="quantity" type="number" min="0.001" step="0.001" value="1"></label><label class="field"><span>Unit price ('+esc(curLabel())+')</span><input name="unitPrice" type="number" min="0" step="0.01" value="0"></label><label class="field"><span>Tax %</span><input name="taxPercent" type="number" min="0" step="0.01" value="0"></label></div><label class="field"><span>Notes</span><textarea name="notes" rows="2"></textarea></label><div class="toolbar"><button class="btn btn-primary">Create Quotation</button></div></form>');
+  setTimeout(()=>{ const f=$('q-f'); if(!f) return; cp.bind(); f.productId.onchange=()=>{const o=f.productId.selectedOptions[0]; if(o) f.unitPrice.value=((Number(o.dataset.price||0))/100).toFixed(2);}; f.productId.dispatchEvent(new Event('change')); f.onsubmit=async e=>{e.preventDefault(); const btn=f.querySelector('button'); const fd=new FormData(f); setBusy(btn,true,'Creating...'); try{ const customerId=await cp.resolve(); await API.post('/api/sales/quotes',{customerId,expiryDate:fd.get('expiryDate')||null,notes:fd.get('notes')||'',lines:[{productId:Number(fd.get('productId')),quantity:Number(fd.get('quantity')),unitPriceCents:moneyToCents(fd.get('unitPrice')),discountPercent:0,taxPercent:Number(fd.get('taxPercent')||0)}]}); closeModal(); toast('Quotation created'); renderModule('sales','quotes'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } }; },0);
+}
+
+async function salesOrders(c){
+  const [oR,cR,pR,wR]=await Promise.all([API.get('/api/sales/orders'),API.get('/api/sales/customers'),API.get('/api/inventory/products'),API.get('/api/inventory/warehouses')]);
+  const orders=oR.orders||[], customers=cR.customers||[], products=(pR.products||[]).filter(p=>p.can_be_sold!==false), warehouses=wR.warehouses||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="new-so">'+icon('plus')+'New Sales Order</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Sales Orders</h2><div class="muted">'+orders.length+' records - click a row for details</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Order</th><th>Customer</th><th>Warehouse</th><th>Date</th><th>Status</th><th class="right">Total</th><th></th></tr></thead><tbody>'+tbl(orders,o=>'<tr class="clickable" data-view-so="'+o.id+'"><td><code>'+esc(o.so_number||o.order_number)+'</code></td><td>'+esc(o.customer_name)+'</td><td>'+esc(o.warehouse_name||'-')+'</td><td>'+fmtDate(o.order_date||o.created_at)+'</td><td>'+pill(o.status)+'</td><td class="right">'+fmtMoney(o.total_cents)+'</td><td class="row-actions">'+(o.status==='Draft'?'<button class="btn btn-sm btn-ghost" data-confirm-so="'+o.id+'">Confirm</button>':'')+(['Confirmed','Partially Delivered'].includes(o.status)?'<button class="btn btn-sm btn-ghost" data-deliver-so="'+o.id+'">Deliver</button>':'')+'</td></tr>',7)+'</tbody></table></div></div>';
+  $('new-so').onclick=()=>openSOModal(customers,products,warehouses);
+  c.querySelectorAll('[data-confirm-so]').forEach(b=>b.onclick=async(e)=>{ e.stopPropagation(); try{ await API.post('/api/sales/orders/'+b.dataset.confirmSo+'/confirm',{}); toast('Order confirmed'); renderModule('sales','orders'); }catch(err){toast(err.message,1)} });
+  c.querySelectorAll('[data-deliver-so]').forEach(b=>b.onclick=(e)=>{ e.stopPropagation(); quickDeliver(Number(b.dataset.deliverSo)); });
+  c.querySelectorAll('[data-view-so]').forEach(r=>r.onclick=(e)=>{ if(e.target.closest('button')) return; openOrderDetail(Number(r.dataset.viewSo)); });
+}
+function openSOModal(customers,products,warehouses){
+  const cp=customerPicker(customers,'so-cust','so-cust-id','so-cust-box','so-cust-new');
+  modal('New Sales Order','<form id="so-f" class="stack"><div class="form-grid">'+cp.html+'<label class="field"><span>Warehouse</span><select name="warehouseId" required>'+warehouses.map(w=>'<option value="'+w.id+'">'+esc(w.name)+'</option>').join('')+'</select></label></div><div class="form-grid"><label class="field"><span>Product</span><select name="productId" required>'+products.map(p=>'<option value="'+p.id+'" data-price="'+(p.list_price_cents||p.sale_price_cents||0)+'">'+esc(p.sku+' - '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Qty</span><input name="quantity" type="number" min="0.001" step="0.001" value="1"></label><label class="field"><span>Unit price ('+esc(curLabel())+')</span><input name="unitPrice" type="number" min="0" step="0.01" value="0"></label><label class="field"><span>Tax %</span><input name="taxPercent" type="number" min="0" step="0.01" value="0"></label></div><div class="toolbar"><button class="btn btn-primary">Create Order</button></div></form>');
+  setTimeout(()=>{ const f=$('so-f'); if(!f) return; cp.bind(); f.productId.onchange=()=>{const o=f.productId.selectedOptions[0]; if(o) f.unitPrice.value=((Number(o.dataset.price||0))/100).toFixed(2);}; f.productId.dispatchEvent(new Event('change')); f.onsubmit=async e=>{e.preventDefault(); const btn=f.querySelector('button'); const fd=new FormData(f); setBusy(btn,true,'Creating...'); try{ const customerId=await cp.resolve(); await API.post('/api/sales/orders',{customerId,warehouseId:Number(fd.get('warehouseId')),lines:[{productId:Number(fd.get('productId')),quantity:Number(fd.get('quantity')),unitPriceCents:moneyToCents(fd.get('unitPrice')),discountPercent:0,taxPercent:Number(fd.get('taxPercent')||0)}]}); closeModal(); toast('Sales order created'); renderModule('sales','orders'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } }; },0);
+}
+
+function buildStory(hist=[],audit=[],extras=[]){
+  return [...hist.map(h=>({at:h.changed_at||h.created_at,type:'Status',text:(h.from_status?esc(h.from_status)+' ? ':'')+esc(h.to_status||'-')+(h.reason?'<div class="muted">'+esc(h.reason)+'</div>':''),raw:new Date(h.changed_at||h.created_at||0).getTime()})),
+    ...audit.map(a=>({at:a.created_at,type:'Audit',text:esc(a.action||'event')+(a.user_name?'<div class="muted">by '+esc(a.user_name)+'</div>':''),raw:new Date(a.created_at||0).getTime()})),
+    ...extras
+  ].sort((a,b)=>a.raw-b.raw);
+}
+function storyTable(items){ return '<div class="panel section"><div class="content-head"><h2>Order Story</h2><div class="muted">Status, conversion, posting, and linked activity</div></div><div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Type</th><th>Event</th></tr></thead><tbody>'+tbl(items,ev=>'<tr><td>'+fmtDate(ev.at)+'</td><td>'+pill(ev.type)+'</td><td>'+ev.text+'</td></tr>',3)+'</tbody></table></div></div>'; }
+function detailCard(title,body){ return '<div class="panel section"><div class="content-head"><h2>'+esc(title)+'</h2></div>'+body+'</div>'; }
+function openOrderRef(id,label){ if(!id) return ''; return '<button class="btn btn-sm" data-open-order="'+Number(id)+'">'+esc(label||'Open Sales Order')+'</button>'; }
+async function openQuoteDetail(id){
+  pageLoading(true,'Loading quote...');
+  try{
+    const r=await API.get('/api/sales/quotes/'+id); const q=r.quote||r;
+    const story=buildStory(q.history||[],q.audit||[],(q.orders||[]).map(o=>({at:o.order_date||o.created_at,type:'Order',text:'<button class="btn btn-sm" data-open-order="'+o.id+'">'+esc(o.order_number)+'</button> � '+esc(o.status||'-')+' � '+fmtMoney(o.total_cents),raw:new Date(o.order_date||o.created_at||0).getTime()})));
+    modal('Quotation '+esc(q.quote_number||''), '<div class="stack"><div class="toolbar" style="justify-content:flex-end"><button class="btn" data-dl="/api/sales/quotes/'+q.id+'/pdf" data-dlname="quotation-'+esc(q.quote_number||q.id)+'.pdf">'+icon('download')+'PDF</button></div><div class="form-grid">'+detailCard('Customer','<div><strong>'+esc(q.customer_name||'-')+'</strong></div><div class="muted">'+esc(q.customer_email||'-')+' � '+esc(q.customer_phone||'-')+'</div><div class="muted">'+esc(q.customer_billing_address||'-')+'</div>')+detailCard('Status','<div>'+pill(q.status)+'</div><div class="muted" style="margin-top:8px">Date: '+fmtDate(q.quote_date||q.created_at)+'</div><div class="muted">Expiry: '+fmtDate(q.expiry_date)+'</div>')+'</div><div class="panel section"><div class="content-head"><h2>Lines</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th class="right">Qty</th><th class="right">Unit</th><th class="right">Total</th></tr></thead><tbody>'+tbl(q.lines||[],l=>'<tr><td>'+esc(l.sku||'')+' '+esc(l.product_name||l.description||'-')+'</td><td class="right">'+fmtQty(l.quantity)+'</td><td class="right">'+fmtMoney(l.unit_price_cents)+'</td><td class="right">'+fmtMoney(l.line_total_cents)+'</td></tr>',4)+'</tbody></table></div><div style="display:flex;justify-content:flex-end;margin-top:12px"><div class="muted">Total: <strong style="color:var(--text)">'+fmtMoney(q.total_cents)+'</strong></div></div></div>'+storyTable(story)+'</div>');
+    bindDetailLinks();
+  }catch(e){ toast(e.message,1); } finally { pageLoading(false); }
+}
+async function openDeliveryDetail(id){
+  pageLoading(true,'Loading delivery...');
+  try{
+    const r=await API.get('/api/sales/deliveries/'+id); const d=r.delivery||r;
+    const story=buildStory(d.history||[],d.audit||[],d.order?[{at:d.order.order_date||d.created_at,type:'Order',text:openOrderRef(d.order.id,d.order.order_number)+' � '+esc(d.order.status||'-'),raw:new Date(d.order.order_date||d.created_at||0).getTime()}]:[]);
+    modal('Delivery '+esc(d.delivery_number||''), '<div class="stack"><div class="toolbar" style="justify-content:flex-end;gap:8px"><button class="btn" data-dl="/api/sales/deliveries/'+d.id+'/pdf" data-dlname="waybill-'+esc(d.delivery_number||d.id)+'.pdf">'+icon('download')+'Waybill PDF</button><button class="btn" data-dl="/api/sales/deliveries/'+d.id+'/pdf?showPrices=1" data-dlname="delivery-'+esc(d.delivery_number||d.id)+'-prices.pdf">'+icon('download')+'PDF w/ Prices</button></div><div class="form-grid">'+detailCard('Customer','<div><strong>'+esc(d.customer_name||'-')+'</strong></div><div class="muted">'+esc(d.customer_email||'-')+' � '+esc(d.customer_phone||'-')+'</div>')+detailCard('Status','<div>'+pill(d.status)+'</div><div class="muted" style="margin-top:8px">Order: '+openOrderRef(d.sales_order_id,d.so_number||d.order?.order_number)+'</div><div class="muted">Quote: '+esc(d.quote_number||'-')+'</div><div class="muted">Warehouse: '+esc(d.warehouse_name||'-')+'</div><div class="muted">Date: '+fmtDate(d.delivery_date||d.created_at)+'</div>')+'</div><div class="panel section"><div class="content-head"><h2>Lines</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th class="right">Delivered</th><th class="right">Ordered</th></tr></thead><tbody>'+tbl(d.lines||[],l=>'<tr><td>'+esc(l.sku||'')+' '+esc(l.product_name||l.description||'-')+'</td><td class="right">'+fmtQty(l.quantity)+'</td><td class="right">'+fmtQty(l.ordered_qty||0)+'</td></tr>',3)+'</tbody></table></div></div>'+storyTable(story)+'</div>');
+    bindDetailLinks();
+  }catch(e){ toast(e.message,1); } finally { pageLoading(false); }
+}
+async function openInvoiceDetail(id){
+  pageLoading(true,'Loading invoice...');
+  try{
+    const r=await API.get('/api/sales/invoices/'+id); const inv=r.invoice||r;
+    const story=buildStory(inv.history||[],inv.audit||[],[
+      ...(inv.order?[{at:inv.order.order_date||inv.created_at,type:'Order',text:openOrderRef(inv.order.id,inv.order.order_number)+' � '+esc(inv.order.status||'-'),raw:new Date(inv.order.order_date||inv.created_at||0).getTime()}]:[]),
+      ...(inv.payments||[]).map(p=>({at:p.payment_date||p.created_at,type:'Payment',text:esc(p.payment_number)+' � '+fmtMoney(p.amount_cents)+' � '+esc(p.method||'-'),raw:new Date(p.payment_date||p.created_at||0).getTime()}))
+    ]);
+    modal('Invoice '+esc(inv.invoice_number||''), '<div class="stack"><div class="toolbar" style="justify-content:flex-end"><button class="btn" data-dl="/api/sales/invoices/'+inv.id+'/pdf" data-dlname="invoice-'+esc(inv.invoice_number||inv.id)+'.pdf">'+icon('download')+'PDF</button></div><div class="form-grid">'+detailCard('Customer','<div><strong>'+esc(inv.customer_name||'-')+'</strong></div><div class="muted">'+esc(inv.customer_email||'-')+' � '+esc(inv.customer_phone||'-')+'</div>')+detailCard('Status','<div>'+pill(inv.status)+'</div><div class="muted" style="margin-top:8px">Order: '+openOrderRef(inv.sales_order_id,inv.so_number||inv.order?.order_number)+'</div><div class="muted">Quote: '+esc(inv.quote_number||'-')+'</div><div class="muted">Due: '+fmtDate(inv.due_date)+'</div><div class="muted">Balance: '+fmtMoney(inv.balance_due_cents||inv.balance_cents||0)+'</div>')+'</div><div class="panel section"><div class="content-head"><h2>Lines</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th class="right">Qty</th><th class="right">Unit</th><th class="right">Total</th></tr></thead><tbody>'+tbl(inv.lines||[],l=>'<tr><td>'+esc(l.sku||'')+' '+esc(l.product_name||l.description||'-')+'</td><td class="right">'+fmtQty(l.quantity)+'</td><td class="right">'+fmtMoney(l.unit_price_cents)+'</td><td class="right">'+fmtMoney(l.line_total_cents)+'</td></tr>',4)+'</tbody></table></div><div style="display:flex;justify-content:flex-end;margin-top:12px"><div class="muted">Total: <strong style="color:var(--text)">'+fmtMoney(inv.total_cents)+'</strong></div></div></div>'+storyTable(story)+'</div>');
+    bindDetailLinks();
+  }catch(e){ toast(e.message,1); } finally { pageLoading(false); }
+}
+function bindDetailLinks(){
+  document.querySelectorAll('#modal-root [data-open-order]').forEach(b=>b.onclick=(e)=>{ e.preventDefault(); e.stopPropagation(); openOrderDetail(Number(b.dataset.openOrder)); });
+  document.querySelectorAll('#modal-root [data-open-pay]').forEach(b=>b.onclick=(e)=>{ e.preventDefault(); e.stopPropagation(); openPaymentDetail(Number(b.dataset.openPay)); });
+}
+async function openPaymentDetail(id){
+  pageLoading(true,'Loading payment...');
+  try{
+    const r=await API.get('/api/sales/payments/'+id); const p=r.payment||r; const allocs=p.allocations||[];
+    const lines=allocs.length?allocs.map(a=>'<tr><td>'+esc(a.invoice_number||'-')+'</td><td>'+pill(a.invoice_status||'-')+'</td><td class="right">'+fmtMoney(a.amount_cents)+'</td></tr>'):'<tr><td colspan="3" class="muted">No allocations</td></tr>';
+    modal('Payment '+esc(p.payment_number||''), '<div class="stack"><div class="toolbar" style="justify-content:flex-end"><button class="btn" data-dl="/api/sales/payments/'+p.id+'/pdf" data-dlname="receipt-'+esc(p.payment_number||p.id)+'.pdf">'+icon('download')+'Receipt PDF</button></div><div class="form-grid">'+detailCard('Customer','<div><strong>'+esc(p.customer_name||'-')+'</strong></div><div class="muted">'+esc(p.customer_email||'-')+' • '+esc(p.customer_phone||'-')+'</div><div class="muted">'+esc(p.billing_address||'-')+'</div>')+detailCard('Payment','<div>'+pill(p.status||'-')+'</div><div class="muted" style="margin-top:8px">Date: '+fmtDate(p.payment_date||p.created_at)+'</div><div class="muted">Method: '+esc(p.method||'-')+'</div><div class="muted">Reference: '+esc(p.reference||'-')+'</div><div class="muted">Amount: <strong style="color:var(--text)">'+fmtMoney(p.amount_cents)+'</strong></div>')+'</div><div class="panel section"><div class="content-head"><h2>Allocations</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Invoice</th><th>Status</th><th class="right">Allocated</th></tr></thead><tbody>'+lines+'</tbody></table></div></div>'+(p.notes?detailCard('Notes','<div>'+esc(p.notes)+'</div>'):'')+'</div>');
+  }catch(e){ toast(e.message,1); } finally { pageLoading(false); }
+}
+
+async function openOrderDetail(id){
+  pageLoading(true,'Loading sales order...');
+  try{
+    const r=await API.get('/api/sales/orders/'+id); const o=r.order||r; const cust=o.customer||{};
+    const lines=o.lines||[], hist=o.history||[], audit=o.audit||[], dns=o.deliveries||[], invs=o.invoices||[], pays=o.payments||[];
+    const pdfBtn='<button class="btn" data-dl="/api/sales/orders/'+o.id+'/pdf" data-dlname="sales-order-'+esc(o.order_number||o.id)+'.pdf">'+icon('download')+'PDF</button>';
+    const story=buildStory(hist,audit,[
+      ...dns.map(d=>({at:d.created_at||d.delivery_date,type:'Delivery',text:esc(d.delivery_number)+' • '+esc(d.status||'-'),raw:new Date(d.created_at||d.delivery_date||0).getTime()})),
+      ...invs.map(i=>({at:i.created_at||i.invoice_date,type:'Invoice',text:esc(i.invoice_number)+' • '+esc(i.status||'-')+' • '+fmtMoney(i.total_cents),raw:new Date(i.created_at||i.invoice_date||0).getTime()})),
+      ...pays.map(p=>({at:p.created_at||p.payment_date,type:'Payment',text:'<button class="btn btn-sm" data-open-pay="'+p.id+'">'+esc(p.payment_number)+'</button> • '+fmtMoney(p.amount_cents)+' • '+esc(p.method||'-'),raw:new Date(p.created_at||p.payment_date||0).getTime()}))
+    ]);
+    modal('Sales Order '+esc(o.so_number||o.order_number||''), '<div class="stack">'
+      +'<div class="toolbar" style="justify-content:flex-end">'+pdfBtn+'</div>'
+      +'<div class="form-grid">'
+      +detailCard('Customer','<div><strong>'+esc(cust.name||o.customer_name||'-')+'</strong></div><div class="muted">'+esc(cust.email||'-')+' • '+esc(cust.phone||'-')+'</div><div class="muted">'+esc(cust.billing_address||'-')+'</div>')
+      +detailCard('Status','<div>'+pill(o.status)+'</div><div class="muted" style="margin-top:8px">Fulfillment: '+pill(o.fulfillment_status||'-')+'</div><div class="muted" style="margin-top:8px">Warehouse: '+esc(o.warehouse_name||'-')+'</div><div class="muted">Date: '+fmtDate(o.order_date||o.created_at)+'</div><div class="muted">Quote: '+esc(o.quote?.quote_number||'-')+'</div>')
+      +'</div>'
+      +'<div class="panel section"><div class="content-head"><h2>Lines</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th class="right">Qty</th><th class="right">Delivered</th><th class="right">Unit</th><th class="right">Total</th></tr></thead><tbody>'+tbl(lines,l=>'<tr><td>'+esc(l.sku||'')+' '+esc(l.product_name||l.description||'-')+'</td><td class="right">'+fmtQty(l.quantity)+'</td><td class="right">'+fmtQty(l.delivered_qty||0)+'</td><td class="right">'+fmtMoney(l.unit_price_cents)+'</td><td class="right">'+fmtMoney(l.line_total_cents)+'</td></tr>',5)+'</tbody></table></div><div style="display:flex;justify-content:flex-end;margin-top:12px"><div class="muted">Total: <strong style="color:var(--text)">'+fmtMoney(o.total_cents)+'</strong></div></div></div>'
+      +storyTable(story)
+      +'</div>');
+    bindDetailLinks();
+  }catch(e){ toast(e.message,1); } finally { pageLoading(false); }
+}
+async function quickDeliver(orderId){
+  try{
+    const o=(await API.get('/api/sales/orders/'+orderId)).order; const lines=o.lines.map(l=>({salesOrderLineId:l.id,quantity:Math.max(0,Number(l.quantity)-Number(l.delivered_qty||0))})).filter(l=>l.quantity>0);
+    if(!lines.length) return toast('Nothing to deliver',1);
+    await API.post('/api/sales/deliveries',{salesOrderId:orderId,warehouseId:o.warehouse_id,lines}); toast('Delivery posted, stock issued'); renderModule('sales','deliveries');
+  }catch(e){toast(e.message,1)}
+}
+
+async function salesDeliveries(c){
+  const r=await API.get('/api/sales/deliveries'); const rows=r.deliveries||[];
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Deliveries</h2><div class="muted">'+rows.length+' records - click a row for details</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Delivery</th><th>Order</th><th>Customer</th><th>Warehouse</th><th>Date</th><th>Status</th></tr></thead><tbody>'+tbl(rows,d=>'<tr class="clickable" data-view-delivery="'+d.id+'"><td><code>'+esc(d.delivery_number)+'</code></td><td>'+esc(d.so_number||'-')+'</td><td>'+esc(d.customer_name||'-')+'</td><td>'+esc(d.warehouse_name||'-')+'</td><td>'+fmtDate(d.delivery_date||d.created_at)+'</td><td>'+pill(d.status)+'</td></tr>',6)+'</tbody></table></div></div>'; c.querySelectorAll('[data-view-delivery]').forEach(r=>r.onclick=()=>openDeliveryDetail(Number(r.dataset.viewDelivery)));
+}
+async function salesInvoices(c){
+  const [iR,oR]=await Promise.all([API.get('/api/sales/invoices'),API.get('/api/sales/orders')]);
+  const rows=iR.invoices||[], orders=(oR.orders||[]).filter(o=>!['Draft','Cancelled'].includes(o.status));
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="new-inv">'+icon('plus')+'New Invoice</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Invoices</h2><div class="muted">'+rows.length+' records - click a row for details</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Invoice</th><th>Order</th><th>Customer</th><th>Due</th><th>Status</th><th class="right">Total</th><th class="right">Balance</th></tr></thead><tbody>'+tbl(rows,i=>'<tr class="clickable" data-view-invoice="'+i.id+'"><td><code>'+esc(i.invoice_number)+'</code></td><td>'+esc(i.so_number||'-')+'</td><td>'+esc(i.customer_name||'-')+'</td><td>'+fmtDate(i.due_date)+'</td><td>'+pill(i.status)+'</td><td class="right">'+fmtMoney(i.total_cents)+'</td><td class="right">'+fmtMoney(i.balance_cents ?? i.balance_due_cents ?? 0)+'</td></tr>',7)+'</tbody></table></div></div>'; c.querySelectorAll('[data-view-invoice]').forEach(r=>r.onclick=()=>openInvoiceDetail(Number(r.dataset.viewInvoice)));
+  $('new-inv').onclick=()=>{ modal('New Invoice','<form id="inv-f" class="stack"><label class="field"><span>Sales Order</span><select name="salesOrderId" required>'+orders.map(o=>'<option value="'+o.id+'">'+esc( (o.so_number||o.order_number) +' - '+o.customer_name)+'</option>').join('')+'</select></label><label class="field"><span>Due date</span><input type="date" name="dueDate"></label><div><button class="btn btn-primary">Create Invoice</button></div></form>'); setTimeout(()=>{ const f=$('inv-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const btn=f.querySelector('button'); const fd=new FormData(f); setBusy(btn,true,'Creating...'); try{ await API.post('/api/sales/invoices',{salesOrderId:Number(fd.get('salesOrderId')),dueDate:fd.get('dueDate')||null}); closeModal(); toast('Invoice created'); renderModule('sales','invoices'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } }; },0); };
+}
+async function salesPayments(c){
+  const [pR,iR]=await Promise.all([API.get('/api/sales/payments'),API.get('/api/sales/invoices')]);
+  const rows=pR.payments||[], invoices=(iR.invoices||[]).map(i=>({...i,balance_cents:Number(i.balance_cents ?? i.balance_due_cents ?? 0)})).filter(i=>i.balance_cents>0 && !['Void','Cancelled','Draft'].includes(String(i.status)));
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="new-pay">'+icon('plus')+'Record Payment</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Payments</h2><div class="muted">'+rows.length+' records - click a row for details</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Payment</th><th>Customer</th><th>Date</th><th>Method</th><th class="right">Amount</th></tr></thead><tbody>'+tbl(rows,p=>'<tr class="clickable" data-view-pay="'+p.id+'"><td><code>'+esc(p.payment_number)+'</code></td><td>'+esc(p.customer_name||'-')+'</td><td>'+fmtDate(p.payment_date||p.created_at)+'</td><td>'+esc(p.method||'-')+'</td><td class="right">'+fmtMoney(p.amount_cents)+'</td></tr>',5)+'</tbody></table></div></div>';
+  c.querySelectorAll('[data-view-pay]').forEach(r=>r.onclick=()=>openPaymentDetail(Number(r.dataset.viewPay)));
+  $('new-pay').onclick=()=>{ modal('Record Payment','<form id="pay-f" class="stack"><label class="field"><span>Invoice</span><select name="invoiceId" required><option value="">Select invoice...</option>'+invoices.map(i=>'<option value="'+i.id+'">'+esc((i.invoice_number||'INV')+' - '+(i.customer_name||'')+' - Bal '+fmtMoney(i.balance_cents))+'</option>').join('')+'</select></label><div class="form-grid"><label class="field"><span>Amount</span><input name="amount" type="number" min="0.01" step="0.01" required></label><label class="field"><span>Date</span><input name="paymentDate" type="date"></label></div><div class="form-grid"><label class="field"><span>Method</span><select name="method"><option>Bank Transfer</option><option>Cash</option><option>Card</option><option>Check</option><option>Other</option></select></label><label class="field"><span>Reference</span><input name="reference"></label></div><label class="field"><span>Notes</span><textarea name="notes" rows="2"></textarea></label><div><button class="btn btn-primary">Record Payment</button></div></form>'); setTimeout(()=>{ const f=$('pay-f'); if(!f) return; const invSel=f.querySelector('[name="invoiceId"]'), amt=f.querySelector('[name="amount"]'); invSel.onchange=()=>{ const inv=invoices.find(x=>String(x.id)===invSel.value); if(inv) amt.value=(Number(inv.balance_cents||0)/100).toFixed(2); }; f.onsubmit=async e=>{e.preventDefault(); const btn=f.querySelector('button'); const fd=new FormData(f); setBusy(btn,true,'Recording...'); try{ await API.post('/api/sales/payments',{invoiceId:Number(fd.get('invoiceId')),amountCents:moneyToCents(fd.get('amount')),paymentDate:fd.get('paymentDate')||null,method:fd.get('method')||'Bank Transfer',reference:fd.get('reference')||'',notes:fd.get('notes')||''}); closeModal(); toast('Payment recorded'); renderModule('sales','payments'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } }; },0); };
+}
+
+async function renderInventory(tab,c){
+  if(tab==='overview'){
+    const [p,st,m]=await Promise.all([API.get('/api/inventory/products'),API.get('/api/inventory/stock'),API.get('/api/inventory/movements')]);
+    const low=(st.stock||[]).filter(x=>Number(x.available_qty??x.available??0)<=0).length;
+    c.innerHTML='<div class="stats">'+stat('Products',(p.products||[]).length,'Active catalog')+stat('Stock Rows',(st.stock||[]).length,'Per warehouse/product')+stat('Low Stock',low,'At or below zero available')+stat('Movements',(m.movements||[]).length,'Recent ledger entries')+'</div>'+stockTable(st.stock||[]);
+    return;
+  }
+  if(tab==='products') return invProducts(c);
+  if(tab==='stock'){ const st=await API.get('/api/inventory/stock'); c.innerHTML=stockTable(st.stock||[]); return; }
+  if(tab==='receipts') return invOps(c,'Receipt');
+  if(tab==='deliveries') return invOps(c,'Issue');
+  if(tab==='adjustments') return invAdjust(c);
+  if(tab==='movements') return invMoves(c);
+  if(tab==='import') return invImport(c);
+  if(tab==='warehouses') return invWarehouses(c);
+}
+function stockTable(rows){ return '<div class="panel section"><div class="content-head"><h2>Stock Levels</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Warehouse</th><th class="right">On Hand</th><th class="right">Reserved</th><th class="right">Available</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><strong>'+esc(r.sku||'')+'</strong><div class="muted">'+esc(r.product_name||r.name||'')+'</div></td><td>'+esc(r.warehouse_name||'-')+'</td><td class="right">'+fmtQty(r.on_hand_qty??r.on_hand)+'</td><td class="right">'+fmtQty(r.reserved_qty??r.reserved)+'</td><td class="right">'+fmtQty(r.available_qty??r.available)+'</td></tr>',5)+'</tbody></table></div></div>'; }
+
+function moneyToCents(v){ const n=Number(String(v).replace(/[^0-9.-]/g,'')); return Number.isFinite(n)?Math.round(n*100):0; }
+function curLabel(){ return S.company?.currency||'USD'; }
+async function invProducts(c){
+  const r=await API.get('/api/inventory/products'); const rows=r.products||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="add-prod">'+icon('plus')+'New Product</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Products</h2><div class="muted">'+rows.length+' records</div></div><div class="table-wrap"><table class="table"><thead><tr><th>SKU</th><th>Name</th><th>Type</th><th class="right">Sale</th><th class="right">Cost</th><th>Status</th></tr></thead><tbody>'+tbl(rows,p=>'<tr><td><code>'+esc(p.sku)+'</code></td><td><strong>'+esc(p.name)+'</strong></td><td>'+esc(p.type||p.product_type||'-')+'</td><td class="right">'+fmtMoney(p.list_price_cents??p.sale_price_cents??0)+'</td><td class="right">'+fmtMoney(p.avg_cost_cents??p.cost_cents??0)+'</td><td>'+pill(p.is_active===false?'Inactive':'Active')+'</td></tr>',6)+'</tbody></table></div></div>';
+  $('add-prod').onclick=()=>{ modal('New Product','<form id="prod-f" class="form-grid"><label class="field"><span>SKU</span><input name="sku" required></label><label class="field"><span>Name</span><input name="name" required></label><label class="field"><span>Type</span><select name="type"><option value="Finished Good">Finished Good</option><option value="Raw Material">Raw Material</option><option value="Semi-Finished">Semi-Finished</option><option value="Service">Service</option><option value="Non-Inventory">Non-Inventory</option></select></label><label class="field"><span>Category</span><input name="category"></label><label class="field"><span>Sale price ('+esc(curLabel())+')</span><input name="listPrice" type="number" min="0" step="0.01" value="0"></label><label class="field"><span>Cost ('+esc(curLabel())+')</span><input name="avgCost" type="number" min="0" step="0.01" value="0"></label><div class="full toolbar"><button class="btn btn-primary">Save</button></div></form>'); setTimeout(()=>{ const f=$('prod-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const fd=new FormData(f); try{ await API.post('/api/inventory/products',{sku:fd.get('sku'),name:fd.get('name'),type:fd.get('type'),category:fd.get('category')||'',listPriceCents:moneyToCents(fd.get('listPrice')),avgCostCents:moneyToCents(fd.get('avgCost')),canBeSold:true,canBePurchased:fd.get('type')!=='Finished Good',trackInventory:!['Service','Non-Inventory'].includes(fd.get('type'))}); closeModal(); toast('Product created'); renderModule('inventory','products'); }catch(err){toast(err.message,1)} }; },0); };
+}
+async function invMoves(c){
+  const r=await API.get('/api/inventory/movements'); const rows=r.movements||[];
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Stock Movements</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Type</th><th>Product</th><th>Warehouse</th><th class="right">Qty</th><th>Ref</th></tr></thead><tbody>'+tbl(rows,m=>'<tr><td>'+fmtDate(m.created_at||m.posted_at)+'</td><td>'+pill(m.movement_type)+'</td><td>'+esc(m.sku||'')+' '+esc(m.product_name||'')+'</td><td>'+esc(m.warehouse_name||'-')+'</td><td class="right">'+fmtQty(m.quantity)+'</td><td>'+esc(m.source_type||'-')+' '+esc(m.source_id||'')+'</td></tr>',6)+'</tbody></table></div></div>';
+}
+async function invImport(c){
+  const wr=await API.get('/api/inventory/warehouses'); const warehouses=wr.warehouses||[]; const def=warehouses.find(w=>/main/i.test(w.name||''))||warehouses[0];
+  c.innerHTML='<div class="panel section"><div class="content-head"><div><h2>Import Stock (CSV)</h2><div class="muted">CSV columns: sku, name, category, quantity. Quantity is added to selected warehouse. Existing SKU updates name/category and adds stock. Missing SKU auto-creates Finished Good.</div></div></div>'
+    +'<div class="form-grid" style="margin-bottom:16px"><label class="field"><span>Warehouse</span><select id="imp-wh">'+warehouses.map(w=>'<option value="'+w.id+'"'+(def&&w.id===def.id?' selected':'')+'>'+esc(w.name)+'</option>').join('')+'</select></label>'
+    +'<label class="field"><span>CSV File</span><input id="imp-file" type="file" accept=".csv,text/csv"></label>'
+    +'<div class="full toolbar"><button class="btn btn-primary" id="imp-run">'+icon('upload')+'Import</button><button class="btn" id="imp-sample">Download Sample</button></div></div>'
+    +'<div id="imp-res" class="empty">Upload a CSV file to preview/import results.</div></div>';
+  $('imp-sample').onclick=()=>{ const csv='sku,name,category,quantity\nSKU-001,Sample Product,General,10\nSKU-002,Another Product,Parts,5\n'; const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='stock-import-sample.csv'; a.click(); URL.revokeObjectURL(a.href); };
+  $('imp-run').onclick=async()=>{
+    const f=$('imp-file').files[0]; if(!f) return toast('Select a CSV file',1);
+    const text=await f.text(); const rows=parseCsv(text);
+    if(!rows.length) return toast('No rows found in CSV',1);
+    $('imp-run').disabled=true; $('imp-run').textContent='Importing...';
+    try{
+      const r=await API.post('/api/inventory/import-csv',{warehouseId:Number($('imp-wh').value),rows});
+      const rs=r.rows||[];
+      $('imp-res').innerHTML='<div class="stats" style="margin-bottom:16px">'+stat('Imported',r.imported||0,'Rows successful')+stat('Failed',r.failed||0,'Rows with errors')+stat('Warehouse',esc(r.warehouse?.name||'-'),'Target warehouse')+'</div>'
+        +'<div class="table-wrap"><table class="table"><thead><tr><th>Row</th><th>SKU</th><th>Name</th><th>Category</th><th class="right">Qty</th><th>Status</th><th>Action/Error</th></tr></thead><tbody>'
+        +rs.map(x=>'<tr><td>'+x.row+'</td><td><code>'+esc(x.sku||'')+'</code></td><td>'+esc(x.name||'')+'</td><td>'+esc(x.category||'')+'</td><td class="right">'+esc(String(x.quantity??''))+'</td><td>'+pill(x.status==='ok'?'Posted':'Error')+'</td><td>'+esc(x.status==='ok'?(x.action||'ok'):(x.error||'error'))+'</td></tr>').join('')
+        +'</tbody></table></div>';
+      toast('Import complete: '+(r.imported||0)+' ok, '+(r.failed||0)+' failed', r.failed?1:0);
+    }catch(err){ toast(err.message,1); }
+    finally{ const b=$('imp-run'); if(b){b.disabled=false; b.innerHTML=icon('upload')+'Import';} }
+  };
+}
+function parseCsv(text){
+  const rows=[]; let i=0, field='', row=[], inQ=false;
+  const pushField=()=>{ row.push(field); field=''; };
+  const pushRow=()=>{ if(row.length===1 && row[0]==='') { row=[]; return; } rows.push(row); row=[]; };
+  while(i<text.length){
+    const ch=text[i];
+    if(inQ){ if(ch==='"' && text[i+1]==='"'){ field+='"'; i+=2; continue; } if(ch==='"'){ inQ=false; i++; continue; } field+=ch; i++; continue; }
+    if(ch==='"'){ inQ=true; i++; continue; }
+    if(ch===','){ pushField(); i++; continue; }
+    if(ch==='\n'){ pushField(); pushRow(); i++; continue; }
+    if(ch==='\r'){ i++; continue; }
+    field+=ch; i++;
+  }
+  if(field.length||row.length){ pushField(); pushRow(); }
+  if(!rows.length) return [];
+  const headers=rows[0].map(h=>String(h||'').trim().toLowerCase());
+  const idx={sku:headers.indexOf('sku'),name:headers.indexOf('name'),category:headers.indexOf('category'),quantity:headers.indexOf('quantity')};
+  return rows.slice(1).filter(r=>r.some(c=>String(c||'').trim()!=='')).map(r=>({
+    sku:String(r[idx.sku]??'').trim(), name:String(r[idx.name]??'').trim(), category:String(r[idx.category]??'').trim(), quantity:String(r[idx.quantity]??'').trim()
+  }));
+}
+async function invWarehouses(c){
+  const r=await API.get('/api/inventory/warehouses'); const rows=r.warehouses||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="add-wh">'+icon('plus')+'New Warehouse</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Warehouses</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Code</th><th>Name</th><th>Status</th></tr></thead><tbody>'+tbl(rows,w=>'<tr><td><code>'+esc(w.code)+'</code></td><td><strong>'+esc(w.name)+'</strong></td><td>'+pill(w.is_active===false?'Inactive':'Active')+'</td></tr>',3)+'</tbody></table></div></div>';
+  $('add-wh').onclick=()=>{ modal('New Warehouse','<form id="wh-f" class="form-grid"><label class="field"><span>Code</span><input name="code" required></label><label class="field"><span>Name</span><input name="name" required></label><div class="full"><button class="btn btn-primary">Save</button></div></form>'); setTimeout(()=>{ const f=$('wh-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const fd=new FormData(f); try{ await API.post('/api/inventory/warehouses',Object.fromEntries(fd.entries())); closeModal(); toast('Warehouse created'); renderModule('inventory','warehouses'); }catch(err){toast(err.message,1)} }; },0); };
+}
+
+async function invOps(c, kind){
+  const [pR,wR]=await Promise.all([API.get('/api/inventory/products'),API.get('/api/inventory/warehouses')]);
+  const products=pR.products||[], warehouses=wR.warehouses||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="inv-op">'+icon(kind==='Receipt'?'package-plus':'package-check')+esc(kind==='Receipt'?'New Receipt':'New Issue')+'</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>'+esc(kind==='Receipt'?'Inventory Receipts':'Inventory Deliveries')+'</h2><div class="muted">Post stock '+(kind==='Receipt'?'into':'out of')+' a warehouse.</div></div><div class="empty">Use the action button to post a stock '+(kind==='Receipt'?'receipt':'issue')+'. Recent movements are available in Movements.</div></div>';
+  $('inv-op').onclick=()=>{ modal(kind==='Receipt'?'New Receipt':'New Issue','<form id="op-f" class="form-grid"><label class="field"><span>Warehouse</span><select name="warehouseId">'+warehouses.map(w=>'<option value="'+w.id+'">'+esc(w.name)+'</option>').join('')+'</select></label><label class="field"><span>Product</span><select name="productId">'+products.map(p=>'<option value="'+p.id+'">'+esc(p.sku+' - '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Quantity</span><input name="quantity" type="number" min="0.001" step="0.001" value="1"></label><label class="field"><span>Note</span><input name="note" value="'+esc(kind)+'"></label><div class="full"><button class="btn btn-primary">Post</button></div></form>'); setTimeout(()=>{ const f=$('op-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const fd=new FormData(f); try{ const path=kind==='Receipt'?'/api/inventory/receipts':'/api/inventory/deliveries'; await API.post(path,{warehouseId:Number(fd.get('warehouseId')),lines:[{productId:Number(fd.get('productId')),quantity:Number(fd.get('quantity'))}],note:fd.get('note')||kind}); closeModal(); toast(kind+' posted'); renderModule('inventory','movements'); }catch(err){toast(err.message,1)} }; },0); };
+}
+async function invAdjust(c){
+  const [pR,wR]=await Promise.all([API.get('/api/inventory/products'),API.get('/api/inventory/warehouses')]);
+  const products=pR.products||[], warehouses=wR.warehouses||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="inv-adj">'+icon('sliders-horizontal')+'New Adjustment</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Adjustments</h2></div><div class="empty">Post a positive or negative adjustment. Use negative quantity to reduce stock.</div></div>';
+  $('inv-adj').onclick=()=>{ modal('New Adjustment','<form id="adj-f" class="form-grid"><label class="field"><span>Warehouse</span><select name="warehouseId">'+warehouses.map(w=>'<option value="'+w.id+'">'+esc(w.name)+'</option>').join('')+'</select></label><label class="field"><span>Product</span><select name="productId">'+products.map(p=>'<option value="'+p.id+'">'+esc(p.sku+' - '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Quantity (+/-)</span><input name="quantity" type="number" step="0.001" value="1"></label><label class="field"><span>Reason</span><input name="reason" value="Manual adjustment"></label><div class="full"><button class="btn btn-primary">Post Adjustment</button></div></form>'); setTimeout(()=>{ const f=$('adj-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const fd=new FormData(f); try{ await API.post('/api/inventory/adjustments',{warehouseId:Number(fd.get('warehouseId')),reason:fd.get('reason')||'Adjustment',lines:[{productId:Number(fd.get('productId')),quantity:Number(fd.get('quantity'))}]}); closeModal(); toast('Adjustment posted'); renderModule('inventory','movements'); }catch(err){toast(err.message,1)} }; },0); };
+}
+
+async function renderPurchase(tab,c){
+  if(tab==='overview'){
+    const [oR,rR,sR]=await Promise.all([API.get('/api/purchase/orders'),API.get('/api/purchase/receipts'),API.get('/api/purchase/suppliers')]);
+    const open=(oR.orders||[]).filter(o=>['Draft','Confirmed','Partially Received'].includes(o.status)).length;
+    c.innerHTML='<div class="stats">'+stat('Open POs',open,'Awaiting receipt')+stat('POs',(oR.orders||[]).length,'All purchase orders')+stat('Receipts',(rR.receipts||[]).length,'Goods receipts')+stat('Suppliers',(sR.suppliers||[]).length,'Active suppliers')+'</div><div class="panel section"><div class="content-head"><h2>Recent Purchase Orders</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>PO</th><th>Supplier</th><th>Date</th><th>Status</th><th class="right">Total</th></tr></thead><tbody>'+tbl((oR.orders||[]).slice(0,8),o=>'<tr><td><code>'+esc(o.po_number)+'</code></td><td>'+esc(o.supplier_name||'-')+'</td><td>'+fmtDate(o.order_date||o.created_at)+'</td><td>'+pill(o.status)+'</td><td class="right">'+fmtMoney(o.total_cents)+'</td></tr>',5)+'</tbody></table></div></div>';
+    return;
+  }
+  if(tab==='orders') return purchaseOrders(c);
+  if(tab==='receipts') return purchaseReceipts(c);
+  if(tab==='suppliers') return purchaseSuppliers(c);
+  if(tab==='replenish') return purchaseReplenish(c);
+}
+
+async function purchaseSuppliers(c){
+  const r=await API.get('/api/purchase/suppliers'); const rows=r.suppliers||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="add-sup">'+icon('plus')+'New Supplier</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Suppliers</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Status</th></tr></thead><tbody>'+tbl(rows,s=>'<tr><td><strong>'+esc(s.name)+'</strong></td><td>'+esc(s.email||'-')+'</td><td>'+esc(s.phone||'-')+'</td><td>'+pill(s.is_active===false?'Inactive':'Active')+'</td></tr>',4)+'</tbody></table></div></div>';
+  $('add-sup').onclick=()=>{ modal('New Supplier','<form id="sup-f" class="form-grid"><label class="field"><span>Name</span><input name="name" required></label><label class="field"><span>Email</span><input name="email"></label><label class="field"><span>Phone</span><input name="phone"></label><label class="field full"><span>Address</span><textarea name="address" rows="2"></textarea></label><div class="full"><button class="btn btn-primary">Save</button></div></form>'); setTimeout(()=>{ const f=$('sup-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const fd=new FormData(f); try{ await API.post('/api/purchase/suppliers',Object.fromEntries(fd.entries())); closeModal(); toast('Supplier created'); renderModule('purchase','suppliers'); }catch(err){toast(err.message,1)} }; },0); };
+}
+
+async function purchaseOrders(c){
+  const [oR,sR,pR,wR]=await Promise.all([API.get('/api/purchase/orders'),API.get('/api/purchase/suppliers'),API.get('/api/inventory/products'),API.get('/api/inventory/warehouses')]);
+  const orders=oR.orders||[], suppliers=sR.suppliers||[], products=pR.products||[], warehouses=wR.warehouses||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="new-po">'+icon('plus')+'New Purchase Order</button>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Purchase Orders</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>PO</th><th>Supplier</th><th>Warehouse</th><th>Date</th><th>Status</th><th class="right">Total</th><th></th></tr></thead><tbody>'+tbl(orders,o=>'<tr><td><code>'+esc(o.po_number)+'</code></td><td>'+esc(o.supplier_name||'-')+'</td><td>'+esc(o.warehouse_name||'-')+'</td><td>'+fmtDate(o.order_date||o.created_at)+'</td><td>'+pill(o.status)+'</td><td class="right">'+fmtMoney(o.total_cents)+'</td><td class="right">'+(o.status==='Draft'?'<button class="btn btn-sm" data-confirm-po="'+o.id+'">Confirm</button> ':'')+(['Confirmed','Partially Received'].includes(o.status)?'<button class="btn btn-sm" data-receive-po="'+o.id+'">Receive</button>':'')+'</td></tr>',7)+'</tbody></table></div></div>';
+  $('new-po').onclick=()=>openPOModal(suppliers,products,warehouses);
+  c.querySelectorAll('[data-confirm-po]').forEach(b=>b.onclick=async()=>{ try{ await API.post('/api/purchase/orders/'+b.dataset.confirmPo+'/confirm',{}); toast('PO confirmed'); renderModule('purchase','orders'); }catch(e){toast(e.message,1)} });
+  c.querySelectorAll('[data-receive-po]').forEach(b=>b.onclick=()=>receivePO(Number(b.dataset.receivePo)));
+}
+function openPOModal(suppliers,products,warehouses){
+  modal('New Purchase Order','<form id="po-f" class="stack"><div class="form-grid"><label class="field"><span>Supplier</span><select name="supplierId" required>'+suppliers.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join('')+'</select></label><label class="field"><span>Warehouse</span><select name="warehouseId" required>'+warehouses.map(w=>'<option value="'+w.id+'">'+esc(w.name)+'</option>').join('')+'</select></label><label class="field"><span>Product</span><select name="productId" required>'+products.map(p=>'<option value="'+p.id+'">'+esc(p.sku+' - '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Qty</span><input name="quantity" type="number" min="0.001" step="0.001" value="1"></label><label class="field"><span>Unit cost ('+esc(curLabel())+')</span><input name="unitCost" type="number" min="0" step="0.01" value="0"></label></div><div><button class="btn btn-primary">Create PO</button></div></form>');
+  setTimeout(()=>{ const f=$('po-f'); if(!f) return; f.onsubmit=async e=>{e.preventDefault(); const fd=new FormData(f); try{ await API.post('/api/purchase/orders',{supplierId:Number(fd.get('supplierId')),warehouseId:Number(fd.get('warehouseId')),lines:[{productId:Number(fd.get('productId')),quantity:Number(fd.get('quantity')),unitCostCents:moneyToCents(fd.get('unitCost'))}]}); closeModal(); toast('Purchase order created'); renderModule('purchase','orders'); }catch(err){toast(err.message,1)} }; },0);
+}
+async function receivePO(id){
+  try{
+    const o=(await API.get('/api/purchase/orders/'+id)).order; const lines=o.lines.map(l=>({purchaseOrderLineId:l.id,quantity:Math.max(0,Number(l.quantity)-Number(l.received_qty||0))})).filter(l=>l.quantity>0);
+    if(!lines.length) return toast('Nothing to receive',1);
+    await API.post('/api/purchase/orders/'+id+'/receive',{warehouseId:o.warehouse_id,lines}); toast('Goods received, stock increased'); renderModule('purchase','receipts');
+  }catch(e){toast(e.message,1)}
+}
+async function purchaseReceipts(c){
+  const r=await API.get('/api/purchase/receipts'); const rows=r.receipts||[];
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Goods Receipts</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Receipt</th><th>PO</th><th>Supplier</th><th>Warehouse</th><th>Date</th><th>Status</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><code>'+esc(r.grn_number)+'</code></td><td>'+esc(r.po_number||'-')+'</td><td>'+esc(r.supplier_name||'-')+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td>'+fmtDate(r.receipt_date||r.created_at)+'</td><td>'+pill(r.status)+'</td></tr>',6)+'</tbody></table></div></div>';
+}
+async function purchaseReplenish(c){
+  const st=await API.get('/api/inventory/stock'); const low=(st.stock||[]).filter(x=>Number(x.available_qty??x.available??0)<=0);
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Replenishment</h2><div class="muted">Products with zero/negative available stock</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Warehouse</th><th class="right">Available</th><th></th></tr></thead><tbody>'+tbl(low,r=>'<tr><td><strong>'+esc(r.sku||'')+'</strong> '+esc(r.product_name||r.name||'')+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td class="right">'+fmtQty(r.available_qty??r.available)+'</td><td class="right"><button class="btn btn-sm" data-repl="'+r.product_id+'" data-wh="'+r.warehouse_id+'">Create PO</button></td></tr>',4)+'</tbody></table></div></div>';
+  c.querySelectorAll('[data-repl]').forEach(b=>b.onclick=()=>quickReplenish(Number(b.dataset.repl),Number(b.dataset.wh)));
+}
+async function quickReplenish(productId, warehouseId){
+  try{ const [sR]=await Promise.all([API.get('/api/purchase/suppliers')]); const suppliers=sR.suppliers||[]; if(!suppliers.length) return toast('Create a supplier first',1);
+    await API.post('/api/purchase/orders',{supplierId:suppliers[0].id,warehouseId,lines:[{productId,quantity:1,unitCostCents:0}]}); toast('Draft PO created'); renderModule('purchase','orders');
+  }catch(e){toast(e.message,1)}
+}
+
+async function renderManufacturing(tab,c){
+  $('module-head-actions').innerHTML='';
+  const msg={overview:'Manufacturing module shell is ready. BOM, production, and work order flows can be expanded next.',boms:'Bills of Materials will define components and quantities for manufactured products.',workorders:'Work Orders will track production execution and component consumption.',planning:'Planning will schedule production based on demand and stock.'};
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>'+esc(getModule('manufacturing').tabs.find(t=>t.key===tab)?.label||'Manufacturing')+'</h2></div><div class="empty">'+esc(msg[tab]||msg.overview)+'</div></div>';
+}
+async function renderReports(tab,c){
+  $('module-head-actions').innerHTML='';
+  if(tab==='overview' || tab==='sales'){
+    const [sum,inv]=await Promise.all([API.get('/api/sales/summary').catch(()=>({})),API.get('/api/sales/invoices').catch(()=>({invoices:[]}))]);
+    const invs=inv.invoices||[]; const paid=invs.filter(i=>i.status==='Paid').reduce((a,b)=>a+Number(b.total_cents||0),0);
+    c.innerHTML='<div class="stats">'+stat('Open Orders',sum.ordersOpen||0,'Sales')+stat('Receivables',fmtMoney(sum.receivablesCents||0),'Outstanding')+stat('Invoiced Paid',fmtMoney(paid),'Collected')+stat('Invoices',invs.length,'Total')+'</div><div class="panel section"><div class="content-head"><h2>Sales Report</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Invoice</th><th>Customer</th><th>Status</th><th class="right">Total</th><th class="right">Balance</th></tr></thead><tbody>'+tbl(invs,i=>'<tr><td><code>'+esc(i.invoice_number)+'</code></td><td>'+esc(i.customer_name||'-')+'</td><td>'+pill(i.status)+'</td><td class="right">'+fmtMoney(i.total_cents)+'</td><td class="right">'+fmtMoney(i.balance_cents)+'</td></tr>',5)+'</tbody></table></div></div>'; return;
+  }
+  if(tab==='inventory'){ const st=await API.get('/api/inventory/stock').catch(()=>({stock:[]})); c.innerHTML='<div class="panel section"><div class="content-head"><h2>Inventory Report</h2></div>'+stockTable(st.stock||[]).replace('<div class="panel section"><div class="content-head"><h2>Stock Levels</h2></div>','').replace(/<\/div>$/,'')+'</div>'; return; }
+  if(tab==='purchase'){ const po=await API.get('/api/purchase/orders').catch(()=>({orders:[]})); const rows=po.orders||[]; c.innerHTML='<div class="panel section"><div class="content-head"><h2>Purchase Report</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>PO</th><th>Supplier</th><th>Status</th><th class="right">Total</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><code>'+esc(r.po_number)+'</code></td><td>'+esc(r.supplier_name||'-')+'</td><td>'+pill(r.status)+'</td><td class="right">'+fmtMoney(r.total_cents)+'</td></tr>',4)+'</tbody></table></div></div>'; return; }
+}
+
+async function renderSettings(tab){
+  const t=tab==='users'?'users':'company';
+  S.route={name:'settings',module:null,tab:t};
+  $('settings-title').textContent=t==='users'?'User Management':'Company Settings';
+  $('settings-nav').innerHTML=[{k:'company',l:'Company Settings',i:'building-2'},{k:'users',l:'User Management',i:'users'}].map(x=>'<button class="nav-item '+(x.k===t?'active':'')+'" data-stab="'+x.k+'">'+icon(x.i)+'<span>'+x.l+'</span></button>').join('');
+  $('settings-nav').querySelectorAll('[data-stab]').forEach(b=>b.onclick=()=>renderSettings(b.dataset.stab));
+  const c=$('settings-content'); c.innerHTML=loadingBlock('Loading settings...'); icons();
+  try{
+    if(t==='company') return await settingsCompany(c);
+    return await settingsUsers(c);
+  }catch(e){ c.innerHTML='<div class="panel section"><div class="form-error">'+esc(e.message)+'</div></div>'; icons(); }
+}
+async function settingsCompany(c){
+  const r=await API.get('/api/company').catch(()=>({company:S.company||{}})); const co=r.company||S.company||{};
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Company</h2></div><form id="co-f" class="form-grid"><label class="field"><span>Name</span><input name="name" value="'+esc(co.name||'')+'"></label><label class="field"><span>Currency</span><select name="currency">'+currencyOptions(co.currency||S.company?.currency||'USD')+'</select></label><label class="field full"><span>Address</span><textarea name="address" rows="2">'+esc(co.address||'')+'</textarea></label><div class="full"><button class="btn btn-primary">Save Company</button></div></form></div>';
+  const f=$('co-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const btn=f.querySelector('button'); const fd=new FormData(f); setBusy(btn,true,'Saving...'); try{ const res=await API.put('/api/company',Object.fromEntries(fd.entries())); S.company=res.company||{...S.company,...Object.fromEntries(fd.entries())}; toast('Company updated'); renderSettings('company'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } };
+}
+async function settingsUsers(c){
+  const r=await API.get('/api/users').catch(()=>({users:[]})); const rows=r.users||[];
+  $('module-head-actions').innerHTML='';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Users</h2><button class="btn btn-primary" id="add-user">'+icon('plus')+'New User</button></div><div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>'+tbl(rows,u=>'<tr><td><strong>'+esc(u.full_name||u.fullName||'')+'</strong></td><td>'+esc(u.email||'')+'</td><td>'+esc(u.role||'-')+'</td><td>'+pill(u.is_active===false?'Inactive':'Active')+'</td></tr>',4)+'</tbody></table></div></div>';
+  const b=$('add-user'); if(b) b.onclick=()=>{ modal('New User','<form id="u-f" class="form-grid"><label class="field"><span>Full name</span><input name="fullName" required></label><label class="field"><span>Email</span><input name="email" type="email" required></label><label class="field"><span>Password</span><input name="password" type="password" required></label><label class="field"><span>Role</span><select name="role"><option>Admin</option><option>Sales</option><option>Inventory</option><option>Purchase</option><option>Finance</option></select></label><div class="full"><button class="btn btn-primary">Create User</button></div></form>'); setTimeout(()=>{ const f=$('u-f'); if(f) f.onsubmit=async e=>{e.preventDefault(); const btn=f.querySelector('button'); const fd=new FormData(f); setBusy(btn,true,'Creating...'); try{ await API.post('/api/users',Object.fromEntries(fd.entries())); closeModal(); toast('User created'); renderSettings('users'); }catch(err){toast(err.message,1)} finally{ setBusy(btn,false); } }; },0); };
+}
+
+boot();
