@@ -34,14 +34,14 @@ function closeModal(){ $('modal').classList.add('hidden'); $('modal-card').inner
 function confirmDialog({title='Confirm',message='Are you sure?',okText='OK',cancelText='Cancel',danger=false}={}){
   return new Promise(resolve=>{
     const root=$('dialog'), card=$('dialog-card');
-    const done=v=>{ root.classList.add('hidden'); card.innerHTML=''; root.onclick=null; document.removeEventListener('keydown',esc); resolve(v); };
-    const esc=e=>{ if(e.key==='Escape') done(false); };
+    const done=v=>{ root.classList.add('hidden'); card.innerHTML=''; root.onclick=null; document.removeEventListener('keydown',onEsc); resolve(v); };
+    const onEsc=e=>{ if(e.key==='Escape') done(false); };
     card.innerHTML='<div class="modal-head"><h3>'+esc(title)+'</h3><button class="icon-btn" id="dialog-x" aria-label="Close dialog">'+icon('x')+'</button></div><p class="dialog-body">'+esc(message)+'</p><div class="dialog-actions"><button class="btn" id="dialog-cancel">'+esc(cancelText)+'</button><button class="btn '+(danger?'btn-danger':'btn-primary')+'" id="dialog-ok">'+esc(okText)+'</button></div>';
     root.classList.remove('hidden'); icons();
     $('dialog-x').onclick=$('dialog-cancel').onclick=()=>done(false);
     $('dialog-ok').onclick=()=>done(true);
     root.onclick=e=>{ if(e.target.id==='dialog') done(false); };
-    document.addEventListener('keydown',esc);
+    document.addEventListener('keydown',onEsc);
     setTimeout(()=>{ const ok=$('dialog-ok'); if(ok) ok.focus(); },0);
   });
 }
