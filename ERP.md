@@ -517,3 +517,4 @@ All sensitive actions audited: confirm, cancel, post, void, override, price/disc
 - **2026-11-28**: Fixed CSV import not applying unit_cost because frontend parseCsv omitted unit_cost column; now parsed/sent to backend. Hard refresh required. R3 logged.
 - **2026-11-28**: Fixed refresh always returning to dashboard: route state now persisted in URL hash (#module/key/tab, #settings/tab) and restored on boot/hashchange. Hard refresh required after deploy. R3 logged.
 - **2026-11-28**: Sales invoice guard (approved): New Invoice dropdown excludes orders with any existing invoice (orders.has_invoice from API); POST /api/sales/invoices blocks order if any invoice exists (409). R3 logged.
+- **2026-11-28**: Fixed Purchase supplier create 500 \writeAudit is not a function\ by using \logAudit\ in \server/routes/purchase.js\ (same for PO/receipt audit calls). Restart backend required. R3 logged.
