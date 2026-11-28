@@ -514,3 +514,4 @@ All sensitive actions audited: confirm, cancel, post, void, override, price/disc
 - Company Settings: added \invoice_due_days\ (0-3650, default 30) with Neon migration \ADD COLUMN IF NOT EXISTS invoice_due_days INTEGER NOT NULL DEFAULT 30\; schema and company route save/validate it; Settings UI includes “Invoice due (days)”.
 - New Invoice: removed manual Due date field; backend auto-sets \due_date = invoiceDate/today + company.invoice_due_days\ (still accepts explicit \dueDate\ for API compatibility).
 - Files changed: \public/js/app.js\, \server/routes/inventory.js\, \server/routes/company.js\, \server/routes/sales.js\, \db/schema.sql\, \ERP.md\.
+- **2026-11-28**: Fixed CSV import not applying unit_cost because frontend parseCsv omitted unit_cost column; now parsed/sent to backend. Hard refresh required. R3 logged.
