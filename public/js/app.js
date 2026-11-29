@@ -576,9 +576,9 @@ function openPOModal(suppliers,products,warehouses){
 }
 async function receivePO(id){
   try{
-    const o=(await API.get('/api/purchase/orders/'+id)).order; const lines=o.lines.map(l=>({purchaseOrderLineId:l.id,quantity:Math.max(0,Number(l.quantity)-Number(l.received_qty||0))})).filter(l=>l.quantity>0);
-    if(!lines.length) return toast('Nothing to receive',1);
-    await API.post('/api/purchase/orders/'+id+'/receive',{warehouseId:o.warehouse_id,lines}); toast('Goods received, stock increased'); renderModule('purchase','receipts');
+    const o=(await API.get('/api/purchase/orders/'+id)).order; const items=o.lines.map(l=>({lineId:l.id,quantity:Math.max(0,Number(l.quantity)-Number(l.received_qty||0))})).filter(l=>l.quantity>0);
+    if(!items.length) return toast('Nothing to receive',1);
+    await API.post('/api/purchase/orders/'+id+'/receive',{warehouseId:o.warehouse_id,items}); toast('Goods received, stock increased'); renderModule('purchase','receipts');
   }catch(e){toast(e.message,1)}
 }
 async function purchaseReceipts(c){
