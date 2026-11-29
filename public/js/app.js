@@ -641,7 +641,7 @@ function reportFilterBar(tab){
   return '<div class="panel section report-filter"><div class="toolbar" style="justify-content:space-between;align-items:end"><div class="toolbar" style="align-items:end"><label class="field" style="min-width:180px;margin:0"><span>Time interval</span><select id="report-period">'+opts.map(o=>'<option value="'+o[0]+'"'+(st.period===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label><label class="field report-custom" style="min-width:170px;margin:0;'+(st.period==='custom'?'':'display:none')+'"><span>From</span><input id="report-from" type="date" value="'+esc(st.from||'')+'"></label><label class="field report-custom" style="min-width:170px;margin:0;'+(st.period==='custom'?'':'display:none')+'"><span>To</span><input id="report-to" type="date" value="'+esc(st.to||'')+'"></label><button class="btn btn-primary" id="report-apply">Apply</button></div><div class="muted" id="report-range-label"></div></div></div>';
 }
 function wireReportFilter(tab,rerender){ const st=reportState(tab); const p=$('report-period'),f=$('report-from'),t=$('report-to'),a=$('report-apply');
-  const syncCustom=()=>{ const custom=p?.value==='custom'; $.report-custom.forEach(el=>el.style.display=custom?'':'none'); };
+  const syncCustom=()=>{ const custom=p?.value==='custom'; $$('.report-custom').forEach(el=>el.style.display=custom?'':'none'); };
   if(p) p.onchange=()=>{ st.period=p.value; syncCustom(); if(st.period!=='custom') rerender(); };
   if(a) a.onclick=()=>{ st.period=p.value; st.from=f?.value||''; st.to=t?.value||''; if(st.period==='custom'&&(!st.from||!st.to)) return toast('Select from and to dates',1); rerender(); };
   syncCustom();
