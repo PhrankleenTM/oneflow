@@ -445,11 +445,11 @@ async function renderInventory(tab,c){
   if(tab==='overview'){
     const [p,st,m]=await Promise.all([API.get('/api/inventory/products'),API.get('/api/inventory/stock'),API.get('/api/inventory/movements')]);
     const low=(st.stock||[]).filter(x=>Number(x.available_qty??x.available??0)<=0).length;
-    c.innerHTML='<div class="stats">'+stat('Products',(p.products||[]).length,'Active catalog')+stat('Stock Rows',(st.stock||[]).length,'Per warehouse/product')+stat('Low Stock',low,'At or below zero available')+stat('Movements',(m.movements||[]).length,'Recent ledger entries')+'</div>'+stockTable(st.stock||[]);
+    c.innerHTML='<div class="stats">'+stat('Products',(p.products||[]).length,'Active catalog')+stat('Stock Rows',(st.stock||[]).length,'Per warehouse/product')+stat('Low Stock',low,'At or below zero available')+stat('Movements',(m.movements||[]).length,'Recent ledger entries')+'</div>'+stockTable(st.stock||[]); bindStockToggles(c);
     return;
   }
   if(tab==='products') return invProducts(c);
-  if(tab==='stock'){ const st=await API.get('/api/inventory/stock'); c.innerHTML=stockTable(st.stock||[]); return; }
+  if(tab==='stock'){ const st=await API.get('/api/inventory/stock'); c.innerHTML=stockTable(st.stock||[]); bindStockToggles(c); return; }
   if(tab==='receipts') return invOps(c,'Receipt');
   if(tab==='deliveries') return invOps(c,'Issue');
   if(tab==='adjustments') return invAdjust(c);
@@ -457,7 +457,14 @@ async function renderInventory(tab,c){
   if(tab==='import') return invImport(c);
   if(tab==='warehouses') return invWarehouses(c);
 }
-function stockTable(rows){ return '<div class="panel section"><div class="content-head"><h2>Stock Levels</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Warehouse</th><th class="right">On Hand</th><th class="right">Reserved</th><th class="right">Available</th><th class="right">Reorder Level</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><strong>'+esc(r.sku||'')+'</strong><div class="muted">'+esc(r.product_name||r.name||'')+'</div></td><td>'+esc(r.warehouse_name||'-')+'</td><td class="right">'+fmtQty(r.on_hand_qty??r.on_hand)+'</td><td class="right">'+fmtQty(r.reserved_qty??r.reserved)+'</td><td class="right">'+fmtQty(r.available_qty??r.available)+'</td><td class="right">'+fmtQty(r.reorder_point??0)+'</td></tr>',6)+'</tbody></table></div></div>'; }
+function stockTable(rows){
+  const map=new Map();
+  (rows||[]).forEach(r=>{ const key=String(r.product_id||r.sku||r.product_name||''); if(!map.has(key)) map.set(key,{sku:r.sku||'',name:r.product_name||r.name||'',reorder:r.reorder_point??0,rows:[],on:0,res:0,av:0}); const g=map.get(key); const on=Number(r.on_hand_qty??r.on_hand??0), resv=Number(r.reserved_qty??r.reserved??0), av=Number(r.available_qty??r.available??0); g.on+=on; g.res+=resv; g.av+=av; g.rows.push({...r,on_hand:on,reserved:resv,available:av}); });
+  const groups=[...map.values()];
+  const body=groups.length?groups.map((g,i)=>{ const id='stk-'+i+'-'+Math.random().toString(36).slice(2,7); const wh=g.rows.length>1?('<span class="muted">'+g.rows.length+' warehouses</span>'):esc(g.rows[0]?.warehouse_name||'-'); const detail=g.rows.map(r=>'<tr class="stock-detail" data-parent="'+id+'" style="display:none;background:rgba(127,127,127,.04)"><td style="padding-left:28px" class="muted">↳ '+esc(r.warehouse_name||'-')+'</td><td></td><td class="right">'+fmtQty(r.on_hand)+'</td><td class="right">'+fmtQty(r.reserved)+'</td><td class="right">'+fmtQty(r.available)+'</td><td class="right"></td></tr>').join(''); return '<tr class="click-row stock-group" data-stock-toggle="'+id+'"><td><strong>'+esc(g.sku)+'</strong><div class="muted">'+esc(g.name)+'</div></td><td>'+wh+' <span class="muted stock-caret" data-caret="'+id+'">▸</span></td><td class="right">'+fmtQty(g.on)+'</td><td class="right">'+fmtQty(g.res)+'</td><td class="right">'+fmtQty(g.av)+'</td><td class="right">'+fmtQty(g.reorder)+'</td></tr>'+detail; }).join(''):'<tr><td colspan="6" class="muted">No records found.</td></tr>';
+  return '<div class="panel section"><div class="content-head"><h2>Stock Levels</h2><div class="muted">Click a product to view warehouse breakdown</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Warehouse</th><th class="right">On Hand</th><th class="right">Reserved</th><th class="right">Available</th><th class="right">Reorder Level</th></tr></thead><tbody>'+body+'</tbody></table></div></div>';
+}
+function bindStockToggles(root=document){ root.querySelectorAll('[data-stock-toggle]').forEach(tr=>{ tr.onclick=()=>{ const id=tr.dataset.stockToggle; const open=tr.dataset.open==='1'; tr.dataset.open=open?'0':'1'; const caret=root.querySelector('[data-caret="'+id+'"]'); if(caret) caret.textContent=open?'▸':'▾'; root.querySelectorAll('[data-parent="'+id+'"]').forEach(r=>r.style.display=open?'none':'table-row'); }; }); }
 
 
 function curLabel(){ return S.company?.currency||'USD'; }
@@ -715,6 +722,7 @@ function renderInventoryReport(c,d){
     +'<div class="panel section"><div class="content-head"><h2>Stock Snapshot</h2></div>'+stockTable(stock).replace('<div class="panel section"><div class="content-head"><h2>Stock Levels</h2></div>','').replace(/<\/div>$/,'')+'</div>';
   makeChart('inv-trend','line',{labels:trend.map(x=>shortDay(x.day)),datasets:[{label:'Qty In',data:trend.map(x=>Number(x.qty_in||0)),borderColor:'#0f766e',backgroundColor:'rgba(15,118,110,.12)',tension:.3},{label:'Qty Out',data:trend.map(x=>Number(x.qty_out||0)),borderColor:'#dc2626',backgroundColor:'rgba(220,38,38,.08)',tension:.3},{label:'Adjusted',data:trend.map(x=>Number(x.qty_adjusted||0)),borderColor:'#d97706',backgroundColor:'rgba(217,119,6,.08)',tension:.3}]});
   makeChart('inv-types','doughnut',{labels:types.map(x=>x.movement_type),datasets:[{data:types.map(x=>Number(x.count||0)),backgroundColor:['#0f766e','#2563eb','#d97706','#dc2626','#7c3aed','#64748b','#0891b2','#65a30d']}]},{scales:{}});
+  bindStockToggles(c);
 }
 
 function renderSalesReport(c,d){
