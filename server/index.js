@@ -8,6 +8,7 @@ const userRoutes = require("./routes/users");
 const inventoryRoutes = require("./routes/inventory");
 const salesRoutes = require("./routes/sales");
 const purchaseRoutes = require("./routes/purchase");
+const reportsRoutes = require("./routes/reports");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -29,6 +30,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/sales", salesRoutes);
 app.use("/api/purchase", purchaseRoutes);
+app.use("/api/reports", reportsRoutes);
 
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "API route not found" });

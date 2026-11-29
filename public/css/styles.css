@@ -181,3 +181,5 @@ input[type="checkbox"],input[type="radio"]{accent-color:var(--primary)}
 .login-logo,.brand-logo{border-radius:8px;display:block;object-fit:cover;flex:0 0 auto}
 .brand-btn .brand-logo{width:32px;height:32px}
 .login-brand .login-logo{width:36px;height:36px}
+
+.section-gap{margin-bottom:16px}.chart-box{position:relative;width:100%}.report-filter .field span{margin-bottom:6px}.report-filter .toolbar{flex-wrap:wrap}
