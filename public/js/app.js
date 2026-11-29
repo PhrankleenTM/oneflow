@@ -640,13 +640,13 @@ function reportFilterBar(tab){
   const st=reportState(tab); const opts=[['24h','24 hrs'],['3d','3 days'],['7d','7 days'],['30d','30 days'],['3mo','3 months'],['6mo','6 months'],['1y','1 year'],['custom','Custom']];
   return '<div class="panel section report-filter"><div class="toolbar" style="justify-content:space-between;align-items:end"><div class="toolbar" style="align-items:end"><label class="field" style="min-width:180px;margin:0"><span>Time interval</span><select id="report-period">'+opts.map(o=>'<option value="'+o[0]+'"'+(st.period===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></label><label class="field report-custom" style="min-width:170px;margin:0;'+(st.period==='custom'?'':'display:none')+'"><span>From</span><input id="report-from" type="date" value="'+esc(st.from||'')+'"></label><label class="field report-custom" style="min-width:170px;margin:0;'+(st.period==='custom'?'':'display:none')+'"><span>To</span><input id="report-to" type="date" value="'+esc(st.to||'')+'"></label><button class="btn btn-primary" id="report-apply">Apply</button></div><div class="muted" id="report-range-label"></div></div></div>';
 }
-function wireReportFilter(tab,rerender){ const st=reportState(tab); const p=report-period,f=report-from,t=report-to,a=report-apply;
-  const syncCustom=()=>{ const custom=p?.value==='custom'; ('.report-custom').forEach(el=>el.style.display=custom?'':'none'); };
+function wireReportFilter(tab,rerender){ const st=reportState(tab); const p=$('report-period'),f=$('report-from'),t=$('report-to'),a=$('report-apply');
+  const syncCustom=()=>{ const custom=p?.value==='custom'; $.report-custom.forEach(el=>el.style.display=custom?'':'none'); };
   if(p) p.onchange=()=>{ st.period=p.value; syncCustom(); if(st.period!=='custom') rerender(); };
   if(a) a.onclick=()=>{ st.period=p.value; st.from=f?.value||''; st.to=t?.value||''; if(st.period==='custom'&&(!st.from||!st.to)) return toast('Select from and to dates',1); rerender(); };
   syncCustom();
 }
-function setReportRangeLabel(from,to){ const el=report-range-label; if(el) el.textContent=fmtDate(from)+' — '+fmtDate(to); }
+function setReportRangeLabel(from,to){ const el=$('report-range-label'); if(el) el.textContent=fmtDate(from)+' — '+fmtDate(to); }
 function destroyReportCharts(){ (S.reportCharts||[]).forEach(ch=>{ try{ ch.destroy(); }catch{} }); S.reportCharts=[]; }
 function chartCanvas(id,height=280){ return '<div class="chart-box" style="height:'+height+'px"><canvas id="'+id+'"></canvas></div>'; }
 function makeChart(id,type,data,options={}){
@@ -667,7 +667,7 @@ async function renderReports(tab,c){
   const t=(tab==='overview'||!tab)?'sales':tab;
   c.innerHTML=reportFilterBar(t)+'<div id="report-body">'+loadingBlock('Loading report...')+'</div>';
   wireReportFilter(t,()=>renderReports(t,c));
-  const body=report-body; const st=reportState(t);
+  const body=$('report-body'); const st=reportState(t);
   try{
     const data=await API.get('/api/reports/'+t+'?'+reportRangeParams(st));
     setReportRangeLabel(data.from,data.to);
