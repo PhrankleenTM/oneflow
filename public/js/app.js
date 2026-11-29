@@ -79,9 +79,9 @@ const MODULES=[
     {key:'receipts',label:'Receipts',icon:'package-plus'},{key:'deliveries',label:'Delivery Ops',icon:'package-check'},{key:'adjustments',label:'Adjustments',icon:'sliders-horizontal'},
     {key:'movements',label:'Movements',icon:'history'},{key:'import',label:'Import Stock',icon:'upload'},{key:'warehouses',label:'Warehouses',icon:'warehouse'}
   ]},
-  {key:'purchase',label:'Purchase',icon:'shopping-cart',desc:'Suppliers, RFQs/POs, goods receipts, and replenishment.',tabs:[
-    {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'orders',label:'Purchase Orders',icon:'shopping-bag'},{key:'receipts',label:'Goods Receipts',icon:'package-check'},
-    {key:'suppliers',label:'Suppliers',icon:'building'},{key:'replenish',label:'Replenishment',icon:'refresh-cw'}
+  {key:'purchase',label:'Purchase',icon:'shopping-cart',desc:'Suppliers, purchase orders, goods receipts, and reorder planning.',tabs:[
+    {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'orders',label:'Purchase Orders',icon:'shopping-bag'},{key:'reorder',label:'Reorder List',icon:'refresh-cw'},{key:'receipts',label:'Goods Receipts',icon:'package-check'},
+    {key:'suppliers',label:'Suppliers',icon:'building'}
   ]},
   {key:'manufacturing',label:'Manufacturing',icon:'factory',desc:'Bills of materials, work orders, and production planning.',tabs:[
     {key:'overview',label:'Overview',icon:'layout-dashboard'},{key:'boms',label:'Bills of Materials',icon:'git-branch'},{key:'workorders',label:'Work Orders',icon:'hammer'},
@@ -313,10 +313,10 @@ async function salesOrders(c){
 function openSOModal(customers,products,warehouses,order){
   const cp=customerPicker(customers,'so-cust','so-cust-id','so-cust-box','so-cust-new','so-cust-det');
   const line=(order?.lines||[])[0]||{};
-  modal((order?'Edit Sales Order':'New Sales Order'),'<form id="so-f" class="stack"><div class="form-grid">'+cp.html+'<label class="field"><span>Warehouse</span><select name="warehouseId" required>'+warehouses.map(w=>'<option value="'+w.id+'"'+(Number(order?.warehouse_id)===Number(w.id)?' selected':'')+'>'+esc(w.name)+'</option>').join('')+'</select></label></div><div class="form-grid"><label class="field"><span>Product</span><select name="productId" required>'+products.map(p=>'<option value="'+p.id+'" data-price="'+(p.list_price_cents||p.sale_price_cents||0)+'" data-cost="'+(p.avg_cost_cents??p.cost_cents??0)+'"'+(Number(line.product_id)===Number(p.id)?' selected':'')+'>'+esc(p.sku+' - '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Qty</span><input name="quantity" type="number" min="0.001" step="0.001" value="'+esc(line.quantity??1)+'"></label><label class="field"><span>Unit price ('+esc(curLabel())+')</span><input name="unitPrice" type="text" inputmode="decimal" data-money="1" value="'+esc(fmtMoneyInput((Number(line.unit_price_cents||0))/100))+'"></label><label class="field"><span>Tax %</span><input name="taxPercent" type="number" min="0" step="0.01" value="'+esc(line.tax_percent??0)+'"></label></div><div class="toolbar"><button class="btn btn-primary">'+(order?'Save Sales Order':'Create Sales Order')+'</button></div></form>');
+  modal((order?'Edit Sales Order':'New Sales Order'),'<form id="so-f" class="stack"><div class="form-grid">'+cp.html+'<label class="field"><span>Warehouse</span><select name="warehouseId" required>'+warehouses.map(w=>'<option value="'+w.id+'"'+(Number(order?.warehouse_id)===Number(w.id)?' selected':'')+'>'+esc(w.name)+'</option>').join('')+'</select></label></div><div class="form-grid"><label class="field"><span>Product</span><select name="productId" required>'+products.map(p=>'<option value="'+p.id+'" data-price="'+(p.list_price_cents||p.sale_price_cents||0)+'"'+(Number(line.product_id)===Number(p.id)?' selected':'')+'>'+esc(p.sku+' - '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Qty</span><input name="quantity" type="number" min="0.001" step="0.001" value="'+esc(line.quantity??1)+'"></label><label class="field"><span>Unit price ('+esc(curLabel())+')</span><input name="unitPrice" type="text" inputmode="decimal" data-money="1" value="'+esc(fmtMoneyInput((Number(line.unit_price_cents||0))/100))+'"></label><label class="field"><span>Tax %</span><input name="taxPercent" type="number" min="0" step="0.01" value="'+esc(line.tax_percent??0)+'"></label></div><div class="toolbar"><button class="btn btn-primary">'+(order?'Save Sales Order':'Create Sales Order')+'</button></div></form>');
   setTimeout(()=>{ const f=$('so-f'); if(!f) return; bindMoneyInputs(f); cp.bind();
     if(order?.customer_id){ const cust=customers.find(c=>Number(c.id)===Number(order.customer_id)); if(cust){ $('so-cust-id').value=cust.id; $('so-cust').value=cust.name; const det=$('so-cust-det'); if(det){ det.style.display='grid'; [['email','email'],['phone','phone'],['billing','billing_address'],['shipping','shipping_address'],['terms','payment_terms']].forEach(([k,src])=>{ const el=$('so-cust-det-'+k); if(el) el.value=cust[src]||''; }); } } }
-    if(!order){ f.productId.onchange=()=>{const o=f.productId.selectedOptions[0]; if(o){ f.unitPrice.value=fmtMoneyInput((Number(o.dataset.cost||o.dataset.price||0))/100); bindMoneyInputs(f); }}; f.productId.dispatchEvent(new Event('change')); }
+    if(!order){ f.productId.onchange=()=>{const o=f.productId.selectedOptions[0]; if(o){ f.unitPrice.value=fmtMoneyInput((Number(o.dataset.price||0))/100); bindMoneyInputs(f); }}; f.productId.dispatchEvent(new Event('change')); }
     f.onsubmit=async e=>{e.preventDefault(); if(f.dataset.submitting==='1') return; f.dataset.submitting='1'; const btn=f.querySelector('button'); const fd=new FormData(f); setBusy(btn,true,order?'Saving...':'Creating...'); try{ const customerId=await cp.resolve(); const payload={customerId,warehouseId:Number(fd.get('warehouseId')),lines:[{productId:Number(fd.get('productId')),quantity:numVal(fd.get('quantity')),unitPriceCents:moneyToCents(fd.get('unitPrice')),discountPercent:0,taxPercent:numVal(fd.get('taxPercent'))}]}; if(order) await API.put('/api/sales/orders/'+order.id,payload); else await API.post('/api/sales/orders',payload); closeModal(); toast(order?'Sales order updated':'Sales order created'); renderModule('sales','orders'); }catch(err){f.dataset.submitting=''; toast(err.message,1)} finally{ setBusy(btn,false); if(f.dataset.submitting) f.dataset.submitting=''; } };
   },0);
 }
@@ -443,15 +443,21 @@ async function renderInventory(tab,c){
   if(tab==='import') return invImport(c);
   if(tab==='warehouses') return invWarehouses(c);
 }
-function stockTable(rows){ return '<div class="panel section"><div class="content-head"><h2>Stock Levels</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Warehouse</th><th class="right">On Hand</th><th class="right">Reserved</th><th class="right">Available</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><strong>'+esc(r.sku||'')+'</strong><div class="muted">'+esc(r.product_name||r.name||'')+'</div></td><td>'+esc(r.warehouse_name||'-')+'</td><td class="right">'+fmtQty(r.on_hand_qty??r.on_hand)+'</td><td class="right">'+fmtQty(r.reserved_qty??r.reserved)+'</td><td class="right">'+fmtQty(r.available_qty??r.available)+'</td></tr>',5)+'</tbody></table></div></div>'; }
+function stockTable(rows){ return '<div class="panel section"><div class="content-head"><h2>Stock Levels</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Warehouse</th><th class="right">On Hand</th><th class="right">Reserved</th><th class="right">Available</th><th class="right">Reorder Level</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><strong>'+esc(r.sku||'')+'</strong><div class="muted">'+esc(r.product_name||r.name||'')+'</div></td><td>'+esc(r.warehouse_name||'-')+'</td><td class="right">'+fmtQty(r.on_hand_qty??r.on_hand)+'</td><td class="right">'+fmtQty(r.reserved_qty??r.reserved)+'</td><td class="right">'+fmtQty(r.available_qty??r.available)+'</td><td class="right">'+fmtQty(r.reorder_point??0)+'</td></tr>',6)+'</tbody></table></div></div>'; }
 
 
 function curLabel(){ return S.company?.currency||'USD'; }
 async function invProducts(c){
   const r=await API.get('/api/inventory/products'); const rows=r.products||[];
   $('module-head-actions').innerHTML='<button class="btn btn-primary" id="add-prod">'+icon('plus')+'New Product</button>';
-  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Products</h2><div class="muted">'+rows.length+' records</div></div><div class="table-wrap"><table class="table"><thead><tr><th>SKU</th><th>Name</th><th>Type</th><th class="right">Unit cost</th><th>Status</th></tr></thead><tbody>'+tbl(rows,p=>'<tr><td><code>'+esc(p.sku)+'</code></td><td><strong>'+esc(p.name)+'</strong></td><td>'+esc(p.type||p.product_type||'-')+'</td><td class="right">'+fmtMoney(p.avg_cost_cents??p.cost_cents??0)+'</td><td>'+pill(p.is_active===false?'Inactive':'Active')+'</td></tr>',5)+'</tbody></table></div></div>';
-  $('add-prod').onclick=()=>{ modal('New Product','<form id="prod-f" class="form-grid"><label class="field"><span>SKU</span><input name="sku" required></label><label class="field"><span>Name</span><input name="name" required></label><label class="field"><span>Type</span><select name="type"><option value="Finished Good">Finished Good</option><option value="Raw Material">Raw Material</option><option value="Semi-Finished">Semi-Finished</option><option value="Service">Service</option><option value="Non-Inventory">Non-Inventory</option></select></label><label class="field"><span>Category</span><input name="category"></label><label class="field"><span>Unit cost ('+esc(curLabel())+')</span><input name="unitCost" type="text" inputmode="decimal" data-money="1" value="0"></label><div class="full toolbar"><button class="btn btn-primary">Save</button></div></form>'); setTimeout(()=>{ const f=$('prod-f'); if(!f) return; bindMoneyInputs(f); f.onsubmit=async e=>{e.preventDefault(); if(f.dataset.submitting==='1') return; f.dataset.submitting='1'; const btn=f.querySelector('button'); setBusy(btn,true,'Saving...'); const fd=new FormData(f); try{ await API.post('/api/inventory/products',{sku:fd.get('sku'),name:fd.get('name'),type:fd.get('type'),category:fd.get('category')||'',unitCostCents:moneyToCents(fd.get('unitCost')),canBeSold:true,canBePurchased:fd.get('type')!=='Finished Good',trackInventory:!['Service','Non-Inventory'].includes(fd.get('type'))}); closeModal(); toast('Product created'); renderModule('inventory','products'); }catch(err){f.dataset.submitting=''; toast(err.message,1)} finally{ setBusy(btn,false); if(f.dataset.submitting) f.dataset.submitting=''; } }; },0); };
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Products</h2><div class="muted">'+rows.length+' records. Click a product to edit. Qty is adjusted via stock adjustments.</div></div><div class="table-wrap"><table class="table"><thead><tr><th>SKU</th><th>Name</th><th>Type</th><th class="right">Unit price</th><th class="right">Reorder level</th><th>Status</th></tr></thead><tbody>'+tbl(rows,p=>'<tr class="click-row" data-edit-prod="'+p.id+'"><td><code>'+esc(p.sku)+'</code></td><td><strong>'+esc(p.name)+'</strong></td><td>'+esc(p.type||p.product_type||'-')+'</td><td class="right">'+fmtMoney(p.list_price_cents??0)+'</td><td class="right">'+fmtQty(p.reorder_point??0)+'</td><td>'+pill(p.is_active===false?'Inactive':'Active')+'</td></tr>',6)+'</tbody></table></div></div>';
+  const openProd=(prod=null)=>{
+    const isEdit=!!prod;
+    modal(isEdit?'Edit Product':'New Product','<form id="prod-f" class="form-grid"><label class="field"><span>SKU</span><input name="sku" required value="'+esc(prod?.sku||'')+'"></label><label class="field"><span>Name</span><input name="name" required value="'+esc(prod?.name||'')+'"></label><label class="field"><span>Type</span><select name="type">'+['Finished Good','Raw Material','Semi-Finished','Service','Non-Inventory'].map(t=>'<option value="'+t+'"'+((prod?.type||'Finished Good')===t?' selected':'')+'>'+t+'</option>').join('')+'</select></label><label class="field"><span>Category</span><input name="category" value="'+esc(prod?.category||'')+'"></label><label class="field"><span>Unit price ('+esc(curLabel())+')</span><input name="unitPrice" type="text" inputmode="decimal" data-money="1" value="'+fmtMoneyInput(prod?.list_price_cents??0)+'"></label><label class="field"><span>Reorder level</span><input name="reorderPoint" type="text" inputmode="decimal" data-num="1" data-places="3" value="'+fmtNumInput(prod?.reorder_point??0,3)+'"></label><label class="field"><span>Status</span><select name="isActive"><option value="true"'+(prod?.is_active!==false?' selected':'')+'>Active</option><option value="false"'+(prod?.is_active===false?' selected':'')+'>Inactive</option></select></label><div class="full toolbar"><span class="muted" style="margin-right:auto">'+(isEdit?'Quantity is managed by stock adjustments.':'')+'</span><button class="btn btn-primary" type="submit">Save</button></div></form>');
+    setTimeout(()=>{ const f=$('prod-f'); if(!f) return; bindNumericInputs(f); f.onsubmit=async e=>{e.preventDefault(); if(f.dataset.submitting==='1') return; f.dataset.submitting='1'; const btn=f.querySelector('button[type="submit"]'); setBusy(btn,true,'Saving...'); const fd=new FormData(f); const type=fd.get('type'); const payload={sku:fd.get('sku'),name:fd.get('name'),type,category:fd.get('category')||'',listPriceCents:moneyToCents(fd.get('unitPrice')),reorderPoint:numVal(fd.get('reorderPoint')),isActive:fd.get('isActive')==='true',canBeSold:true,canBePurchased:type!=='Finished Good',trackInventory:!['Service','Non-Inventory'].includes(type)}; try{ if(isEdit) await API.put('/api/inventory/products/'+prod.id,payload); else await API.post('/api/inventory/products',{...payload,unitCostCents:0}); closeModal(); toast(isEdit?'Product updated':'Product created'); renderModule('inventory','products'); }catch(err){f.dataset.submitting=''; toast(err.message,1)} finally{ setBusy(btn,false); } }; },0);
+  };
+  $('add-prod').onclick=()=>openProd(null);
+  c.querySelectorAll('[data-edit-prod]').forEach(tr=>tr.onclick=()=>{ const id=Number(tr.dataset.editProd); const p=rows.find(x=>Number(x.id)===id); if(p) openProd(p); });
 }
 async function invMoves(c){
   const r=await API.get('/api/inventory/movements'); const rows=r.movements||[];
@@ -459,12 +465,12 @@ async function invMoves(c){
 }
 async function invImport(c){
   const wr=await API.get('/api/inventory/warehouses'); const warehouses=wr.warehouses||[]; const def=warehouses.find(w=>/main/i.test(w.name||''))||warehouses[0];
-  c.innerHTML='<div class="panel section"><div class="content-head"><div><h2>Import Stock (CSV)</h2><div class="muted">CSV columns: sku, name, category, quantity, unit_cost. Quantity is added to selected warehouse. Existing SKU updates name/category/unit cost and adds stock. Missing SKU auto-creates Finished Good. Blank unit_cost keeps existing value.</div></div></div>'
+  c.innerHTML='<div class="panel section"><div class="content-head"><div><h2>Import Stock (CSV)</h2><div class="muted">CSV columns: sku, name, category, quantity, unit_cost, reorder_level. Quantity is added to selected warehouse. Existing SKU updates name/category/unit cost/reorder level and adds stock. Missing SKU auto-creates Finished Good. Blank unit_cost/reorder_level keeps existing value (new defaults to 0).</div></div></div>'
     +'<div class="form-grid" style="margin-bottom:16px"><label class="field"><span>Warehouse</span><select id="imp-wh">'+warehouses.map(w=>'<option value="'+w.id+'"'+(def&&w.id===def.id?' selected':'')+'>'+esc(w.name)+'</option>').join('')+'</select></label>'
     +'<label class="field"><span>CSV File</span><input id="imp-file" type="file" accept=".csv,text/csv"></label>'
     +'<div class="full toolbar"><button class="btn btn-primary" id="imp-run">'+icon('upload')+'Import</button><button class="btn" id="imp-sample">Download Sample</button></div></div>'
     +'<div id="imp-res" class="empty">Upload a CSV file to preview/import results.</div></div>';
-  $('imp-sample').onclick=()=>{ const csv='sku,name,category,quantity,unit_cost\nSKU-001,Sample Product,General,10,1500\nSKU-002,Another Product,Parts,5,\n'; const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='stock-import-sample.csv'; a.click(); URL.revokeObjectURL(a.href); };
+  $('imp-sample').onclick=()=>{ const csv='sku,name,category,quantity,unit_cost,reorder_level\nSKU-001,Sample Product,General,10,1500,5\nSKU-002,Another Product,Parts,5,,2\n'; const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='stock-import-sample.csv'; a.click(); URL.revokeObjectURL(a.href); };
   $('imp-run').onclick=async()=>{
     const f=$('imp-file').files[0]; if(!f) return toast('Select a CSV file',1);
     const text=await f.text(); const rows=parseCsv(text);
@@ -498,9 +504,9 @@ function parseCsv(text){
   if(field.length||row.length){ pushField(); pushRow(); }
   if(!rows.length) return [];
   const headers=rows[0].map(h=>String(h||'').trim().toLowerCase());
-  const idx={sku:headers.indexOf('sku'),name:headers.indexOf('name'),category:headers.indexOf('category'),quantity:headers.indexOf('quantity'),unit_cost:headers.indexOf('unit_cost')};
+  const idx={sku:headers.indexOf('sku'),name:headers.indexOf('name'),category:headers.indexOf('category'),quantity:headers.indexOf('quantity'),unit_cost:headers.indexOf('unit_cost'),reorder_level:headers.indexOf('reorder_level')};
   return rows.slice(1).filter(r=>r.some(c=>String(c||'').trim()!=='')).map(r=>({
-    sku:String(r[idx.sku]??'').trim(), name:String(r[idx.name]??'').trim(), category:String(r[idx.category]??'').trim(), quantity:String(r[idx.quantity]??'').trim(), unit_cost:idx.unit_cost>=0?String(r[idx.unit_cost]??'').trim():undefined
+    sku:String(r[idx.sku]??'').trim(), name:String(r[idx.name]??'').trim(), category:String(r[idx.category]??'').trim(), quantity:String(r[idx.quantity]??'').trim(), unit_cost:idx.unit_cost>=0?String(r[idx.unit_cost]??'').trim():undefined, reorder_level:idx.reorder_level>=0?String(r[idx.reorder_level]??'').trim():undefined
   }));
 }
 async function invWarehouses(c){
@@ -527,15 +533,16 @@ async function invAdjust(c){
 
 async function renderPurchase(tab,c){
   if(tab==='overview'){
-    const [oR,rR,sR]=await Promise.all([API.get('/api/purchase/orders'),API.get('/api/purchase/receipts'),API.get('/api/purchase/suppliers')]);
+    const [oR,rR,sR,reR]=await Promise.all([API.get('/api/purchase/orders'),API.get('/api/purchase/receipts'),API.get('/api/purchase/suppliers'),API.get('/api/inventory/reorder')]);
     const open=(oR.orders||[]).filter(o=>['Draft','Confirmed','Partially Received'].includes(o.status)).length;
-    c.innerHTML='<div class="stats">'+stat('Open POs',open,'Awaiting receipt')+stat('POs',(oR.orders||[]).length,'All purchase orders')+stat('Receipts',(rR.receipts||[]).length,'Goods receipts')+stat('Suppliers',(sR.suppliers||[]).length,'Active suppliers')+'</div><div class="panel section"><div class="content-head"><h2>Recent Purchase Orders</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>PO</th><th>Supplier</th><th>Date</th><th>Status</th><th class="right">Total</th></tr></thead><tbody>'+tbl((oR.orders||[]).slice(0,8),o=>'<tr><td><code>'+esc(o.po_number)+'</code></td><td>'+esc(o.supplier_name||'-')+'</td><td>'+fmtDate(o.order_date||o.created_at)+'</td><td>'+pill(o.status)+'</td><td class="right">'+fmtMoney(o.total_cents)+'</td></tr>',5)+'</tbody></table></div></div>';
+    const reorder=(reR.items||[]).length;
+    c.innerHTML='<div class="stats">'+stat('Open POs',open,'Awaiting receipt')+stat('Below Reorder',reorder,'Need replenishment')+stat('Receipts',(rR.receipts||[]).length,'Goods receipts')+stat('Suppliers',(sR.suppliers||[]).length,'Active suppliers')+'</div><div class="panel section"><div class="content-head"><h2>Recent Purchase Orders</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>PO</th><th>Supplier</th><th>Date</th><th>Status</th><th class="right">Total</th></tr></thead><tbody>'+tbl((oR.orders||[]).slice(0,8),o=>'<tr><td><code>'+esc(o.po_number)+'</code></td><td>'+esc(o.supplier_name||'-')+'</td><td>'+fmtDate(o.order_date||o.created_at)+'</td><td>'+pill(o.status)+'</td><td class="right">'+fmtMoney(o.total_cents)+'</td></tr>',5)+'</tbody></table></div></div>';
     return;
   }
   if(tab==='orders') return purchaseOrders(c);
   if(tab==='receipts') return purchaseReceipts(c);
   if(tab==='suppliers') return purchaseSuppliers(c);
-  if(tab==='replenish') return purchaseReplenish(c);
+  if(tab==='reorder') return purchaseReorder(c);
 }
 
 async function purchaseSuppliers(c){
@@ -578,15 +585,31 @@ async function purchaseReceipts(c){
   const r=await API.get('/api/purchase/receipts'); const rows=r.receipts||[];
   c.innerHTML='<div class="panel section"><div class="content-head"><h2>Goods Receipts</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Receipt</th><th>PO</th><th>Supplier</th><th>Warehouse</th><th>Date</th><th>Status</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><code>'+esc(r.grn_number)+'</code></td><td>'+esc(r.po_number||'-')+'</td><td>'+esc(r.supplier_name||'-')+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td>'+fmtDate(r.receipt_date||r.created_at)+'</td><td>'+pill(r.status)+'</td></tr>',6)+'</tbody></table></div></div>';
 }
-async function purchaseReplenish(c){
-  const st=await API.get('/api/inventory/stock'); const low=(st.stock||[]).filter(x=>Number(x.available_qty??x.available??0)<=0);
-  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Replenishment</h2><div class="muted">Products with zero/negative available stock</div></div><div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th>Warehouse</th><th class="right">Available</th><th></th></tr></thead><tbody>'+tbl(low,r=>'<tr><td><strong>'+esc(r.sku||'')+'</strong> '+esc(r.product_name||r.name||'')+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td class="right">'+fmtQty(r.available_qty??r.available)+'</td><td class="right"><button class="btn btn-sm" data-repl="'+r.product_id+'" data-wh="'+r.warehouse_id+'">Create PO</button></td></tr>',4)+'</tbody></table></div></div>';
-  c.querySelectorAll('[data-repl]').forEach(b=>b.onclick=()=>quickReplenish(Number(b.dataset.repl),Number(b.dataset.wh)));
-}
-async function quickReplenish(productId, warehouseId){
-  try{ const [sR]=await Promise.all([API.get('/api/purchase/suppliers')]); const suppliers=sR.suppliers||[]; if(!suppliers.length) return toast('Create a supplier first',1);
-    await API.post('/api/purchase/orders',{supplierId:suppliers[0].id,warehouseId,lines:[{productId,quantity:1,unitCostCents:0}]}); toast('Draft PO created'); renderModule('purchase','orders');
-  }catch(e){toast(e.message,1)}
+async function purchaseReorder(c){
+  const [reR,sR,wR]=await Promise.all([API.get('/api/inventory/reorder'),API.get('/api/purchase/suppliers'),API.get('/api/inventory/warehouses')]);
+  const rows=(reR.items||[]).map(x=>({...x,_selected:false,_qty:Math.max(0,Number(x.reorder_point||0)-Number(x.available_qty||0))||1}));
+  const suppliers=(sR.suppliers||[]).filter(s=>s.is_active!==false), warehouses=wR.warehouses||[];
+  $('module-head-actions').innerHTML='<button class="btn btn-primary" id="reorder-create">Create Draft PO</button>';
+  const render=()=>{
+    c.innerHTML='<div class="panel section"><div class="content-head"><div><h2>Reorder List</h2><p class="muted">Products where total available &lt;= reorder level. Select items, choose supplier/warehouse, create one draft PO.</p></div></div>'
+      +'<div class="form-grid" style="margin-bottom:16px"><label class="field"><span>Supplier</span><select id="re-sup">'+suppliers.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join('')+'</select></label><label class="field"><span>Warehouse</span><select id="re-wh">'+warehouses.map(w=>'<option value="'+w.id+'">'+esc(w.name)+'</option>').join('')+'</select></label></div>'
+      +'<div class="table-wrap"><table class="table"><thead><tr><th></th><th>Product</th><th class="right">On Hand</th><th class="right">Reserved</th><th class="right">Available</th><th class="right">Reorder Level</th><th class="right">Order Qty</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><input type="checkbox" data-re-sel="'+r.id+'"'+(r._selected?' checked':'')+'></td><td><strong>'+esc(r.sku)+'</strong><div class="muted">'+esc(r.name)+'</div></td><td class="right">'+fmtQty(r.on_hand_qty)+'</td><td class="right">'+fmtQty(r.reserved_qty)+'</td><td class="right">'+fmtQty(r.available_qty)+'</td><td class="right">'+fmtQty(r.reorder_point)+'</td><td class="right"><input data-re-qty="'+r.id+'" type="text" inputmode="decimal" data-num="1" data-places="3" value="'+fmtNumInput(r._qty,3)+'" style="width:110px;text-align:right"></td></tr>',7)+'</tbody></table></div></div>';
+    bindNumericInputs(c);
+    c.querySelectorAll('[data-re-sel]').forEach(cb=>cb.onchange=()=>{ const row=rows.find(x=>String(x.id)===String(cb.dataset.reSel)); if(row) row._selected=cb.checked; });
+    c.querySelectorAll('[data-re-qty]').forEach(inp=>inp.onchange=()=>{ const row=rows.find(x=>String(x.id)===String(inp.dataset.reQty)); if(row) row._qty=numVal(inp.value); });
+    const create=$('reorder-create'); if(create) create.onclick=async()=>{
+      const sel=rows.filter(r=>r._selected);
+      if(!sel.length) return toast('Select at least one product',1);
+      if(!suppliers.length||!warehouses.length) return toast('Supplier and warehouse required',1);
+      const supplierId=Number($('re-sup').value), warehouseId=Number($('re-wh').value);
+      const lines=sel.map(r=>({productId:Number(r.id),quantity:Math.max(0.001,numVal(r._qty)),unitCostCents:Math.max(0,Math.trunc(Number(r.avg_cost_cents||0)))}));
+      if(lines.some(l=>!(l.quantity>0))) return toast('Order quantity must be > 0',1);
+      setBusy(create,true,'Creating...');
+      try{ await API.post('/api/purchase/orders',{supplierId,warehouseId,lines}); toast('Draft PO created'); renderModule('purchase','reorder'); }
+      catch(err){ toast(err.message,1); } finally{ setBusy(create,false); }
+    };
+  };
+  render();
 }
 
 async function renderManufacturing(tab,c){
