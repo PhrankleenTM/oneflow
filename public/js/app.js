@@ -599,7 +599,8 @@ async function receivePO(id){
 }
 async function purchaseReceipts(c){
   const r=await API.get('/api/purchase/receipts'); const rows=r.receipts||[];
-  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Goods Receipts</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Receipt</th><th>PO</th><th>Supplier</th><th>Warehouse</th><th>Date</th><th>Status</th></tr></thead><tbody>'+tbl(rows,r=>'<tr><td><code>'+esc(r.grn_number)+'</code></td><td>'+esc(r.po_number||'-')+'</td><td>'+esc(r.supplier_name||'-')+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td>'+fmtDate(r.receipt_date||r.created_at)+'</td><td>'+pill(r.status)+'</td></tr>',6)+'</tbody></table></div></div>';
+  c.innerHTML='<div class="panel section"><div class="content-head"><h2>Goods Receipts</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Receipt</th><th>PO</th><th>Supplier</th><th>Warehouse</th><th>Date</th><th>Status</th></tr></thead><tbody>'+tbl(rows,r=>'<tr class="click-row" data-view-po="'+r.purchase_order_id+'"><td><code>'+esc(r.grn_number)+'</code></td><td>'+esc(r.po_number||'-')+'</td><td>'+esc(r.supplier_name||'-')+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td>'+fmtDate(r.receipt_date||r.created_at)+'</td><td>'+pill(r.status)+'</td></tr>',6)+'</tbody></table></div></div>';
+  c.querySelectorAll('[data-view-po]').forEach(tr=>tr.onclick=()=>openPODetail(Number(tr.dataset.viewPo)));
 }
 async function purchaseReorder(c){
   const [reR,sR,wR]=await Promise.all([API.get('/api/inventory/reorder'),API.get('/api/purchase/suppliers'),API.get('/api/inventory/warehouses')]);
