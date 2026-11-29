@@ -653,8 +653,8 @@ function makeChart(id,type,data,options={}){
   const el=document.getElementById(id); if(!el || !window.Chart) return null;
   const isDark=document.documentElement.getAttribute('data-theme')==='dark';
   const grid=isDark?'rgba(255,255,255,.08)':'rgba(20,23,24,.08)';
-  const text=isDark?'#c7d2d6':'#5f6f75';
-  const base={responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{labels:{color:text,usePointStyle:true}}},scales:(type==='pie'||type==='doughnut')?{}:{x:{ticks:{color:text},grid:{color:grid}},y:{ticks:{color:text},grid:{color:grid}}}};
+  const text='#ffffff';
+  const base={responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{labels:{color:text,usePointStyle:true}},datalabels:{color:'#fff'}},scales:(type==='pie'||type==='doughnut')?{}:{x:{ticks:{color:text},grid:{color:grid}},y:{ticks:{color:text},grid:{color:grid}}}};
   const cfg={type,data,options:deepMergeChart(base,options)};
   const ch=new Chart(el,cfg); (S.reportCharts=S.reportCharts||[]).push(ch); return ch;
 }

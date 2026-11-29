@@ -530,3 +530,4 @@ All sensitive actions audited: confirm, cancel, post, void, override, price/disc
 - **2026-11-29**: Fixed Reports ReferenceError caused by PowerShell replacement mangling ($/element selectors) in report filter wiring; syntax checked. R3 logged.
 - **2026-11-29**: Fixed reports custom filter error from mangled .report-custom selector; uses ('.report-custom'). R3 logged.
 - **2026-11-29**: Fixed remaining reports custom filter selector ($.report-custom -> ('.report-custom')); verified no custom.forEach remains. R3 logged.
+- **2026-11-29**: Report charts legend/axis labels set to white for visibility. R3 logged.
