@@ -525,3 +525,4 @@ All sensitive actions audited: confirm, cancel, post, void, override, price/disc
 - **2026-11-29**: Fixed Purchase receive payload mismatch: frontend receivePO now sends {warehouseId,items:[{lineId,quantity}]} expected by server/routes/purchase.js (was sending lines/purchaseOrderLineId causing 'No receipt items'). R3 logged.
 - **2026-11-29**: Made Purchase Order rows clickable across tabs: added openPODetail modal (supplier/status/lines/receipts) and wired click handlers on Purchase Overview recent POs, Purchase Orders list, and Reports > Purchase. Action buttons stop row click propagation. R3 logged.
 - **2026-11-29**: Goods Receipts tab rows now clickable; opens related PO detail modal via purchase_order_id. R3 logged.
+- **2026-11-29**: Product form flag labels (Can be sold/purchased/Track inventory) styled white for visibility. R3 logged.
