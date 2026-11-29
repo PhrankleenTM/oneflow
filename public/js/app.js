@@ -653,8 +653,8 @@ function makeChart(id,type,data,options={}){
   const el=document.getElementById(id); if(!el || !window.Chart) return null;
   const isDark=document.documentElement.getAttribute('data-theme')==='dark';
   const grid=isDark?'rgba(255,255,255,.08)':'rgba(20,23,24,.08)';
-  const text='#ffffff';
-  const base={responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{labels:{color:text,usePointStyle:true}},datalabels:{color:'#fff'}},scales:(type==='pie'||type==='doughnut')?{}:{x:{ticks:{color:text},grid:{color:grid}},y:{ticks:{color:text},grid:{color:grid}}}};
+  const text=isDark?'#ffffff':'#5f6f75';
+  const base={responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{labels:{color:text,usePointStyle:true}}},scales:(type==='pie'||type==='doughnut')?{}:{x:{ticks:{color:text},grid:{color:grid}},y:{ticks:{color:text},grid:{color:grid}}}};
   const cfg={type,data,options:deepMergeChart(base,options)};
   const ch=new Chart(el,cfg); (S.reportCharts=S.reportCharts||[]).push(ch); return ch;
 }
@@ -664,11 +664,17 @@ function itemsSummary(items){ return (items||[]).map(i=>esc(i.sku)+' '+esc(i.nam
 
 async function renderReports(tab,c){
   $('module-head-actions').innerHTML=''; destroyReportCharts();
-  const t=(tab==='overview'||!tab)?'sales':tab;
+  const t=(tab==='overview'||!tab)?'overview':tab;
   c.innerHTML=reportFilterBar(t)+'<div id="report-body">'+loadingBlock('Loading report...')+'</div>';
   wireReportFilter(t,()=>renderReports(t,c));
   const body=$('report-body'); const st=reportState(t);
   try{
+    if(t==='overview'){
+      const qs=reportRangeParams(st);
+      const [sales,inv,pur]=await Promise.all([API.get('/api/reports/sales?'+qs),API.get('/api/reports/inventory?'+qs),API.get('/api/reports/purchase?'+qs)]);
+      const from=sales.from||inv.from||pur.from, to=sales.to||inv.to||pur.to; setReportRangeLabel(from,to);
+      return renderOverviewReport(body,{sales,inv,pur});
+    }
     const data=await API.get('/api/reports/'+t+'?'+reportRangeParams(st));
     setReportRangeLabel(data.from,data.to);
     if(t==='inventory') return renderInventoryReport(body,data);
@@ -677,6 +683,27 @@ async function renderReports(tab,c){
   }catch(e){ body.innerHTML='<div class="panel section"><div class="form-error">'+esc(e.message)+'</div></div>'; }
 }
 
+function renderOverviewReport(c,d){
+  const sales=d.sales||{}, inv=d.inv||{}, pur=d.pur||{};
+  const salesRows=sales.activity||[], invRows=inv.movements||[], purRows=pur.activity||[];
+  const salesTotal=salesRows.reduce((a,r)=>a+Number(r.total_cents||0),0);
+  const purTotal=purRows.reduce((a,r)=>a+Number(r.total_cents||0),0);
+  const invIn=invRows.filter(r=>Number(r.quantity)>0).reduce((a,r)=>a+Number(r.quantity||0),0);
+  const invOut=invRows.filter(r=>Number(r.quantity)<0).reduce((a,r)=>a+Math.abs(Number(r.quantity||0)),0);
+  c.innerHTML='<div class="stats">'+stat('Sales Orders',salesRows.length,fmtMoney(salesTotal))+stat('Inventory Movements',invRows.length,'In '+fmtQty(invIn)+' / Out '+fmtQty(invOut))+stat('Purchase Orders',purRows.length,fmtMoney(purTotal))+stat('Activity',salesRows.length+invRows.length+purRows.length,'Across all modules')+'</div>'
+    +'<div class="grid-3 section-gap"><div class="panel section"><div class="content-head"><h2>Sales Trend</h2></div>'+chartCanvas('ov-sales',220)+'</div><div class="panel section"><div class="content-head"><h2>Inventory Movement</h2></div>'+chartCanvas('ov-inv',220)+'</div><div class="panel section"><div class="content-head"><h2>Purchase Spend</h2></div>'+chartCanvas('ov-pur',220)+'</div></div>'
+    +'<div class="grid-3 section-gap"><div class="panel section"><div class="content-head"><h2>Sales Status</h2></div>'+chartCanvas('ov-sales-status',220)+'</div><div class="panel section"><div class="content-head"><h2>Movement Types</h2></div>'+chartCanvas('ov-inv-types',220)+'</div><div class="panel section"><div class="content-head"><h2>Purchase Status</h2></div>'+chartCanvas('ov-pur-status',220)+'</div></div>'
+    +'<div class="panel section"><div class="content-head"><h2>Recent Sales Activity</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Customer</th><th>What</th><th>Where</th><th>Status</th><th class="right">Total</th></tr></thead><tbody>'+tbl(salesRows.slice(0,8),r=>'<tr><td>'+fmtDate(r.order_date)+'</td><td>'+esc(r.customer_name||'-')+'</td><td>'+itemsSummary(r.items)+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td>'+pill(r.status)+'</td><td class="right">'+fmtMoney(r.total_cents)+'</td></tr>',6)+'</tbody></table></div></div>'
+    +'<div class="panel section"><div class="content-head"><h2>Recent Inventory Movements</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Product</th><th>Warehouse</th><th>Type</th><th class="right">Qty</th><th>User</th></tr></thead><tbody>'+tbl(invRows.slice(0,8),r=>{ const q=Number(r.quantity||0); return '<tr><td>'+fmtDate(r.created_at)+'</td><td><strong>'+esc(r.sku)+'</strong> '+esc(r.product_name||'')+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td>'+pill(r.movement_type)+'</td><td class="right" style="color:'+(q<0?'var(--danger)':'var(--success)')+'">'+(q>0?'+':'')+fmtQty(q)+'</td><td>'+esc(r.user_name||'-')+'</td></tr>'; },6)+'</tbody></table></div></div>'
+    +'<div class="panel section"><div class="content-head"><h2>Recent Purchase Activity</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Supplier</th><th>What</th><th>Where</th><th>Status</th><th class="right">Total</th></tr></thead><tbody>'+tbl(purRows.slice(0,8),r=>'<tr class="click-row" data-view-po="'+r.id+'"><td>'+fmtDate(r.order_date)+'</td><td>'+esc(r.supplier_name||'-')+'</td><td>'+itemsSummary(r.items)+'</td><td>'+esc(r.warehouse_name||'-')+'</td><td>'+pill(r.status)+'</td><td class="right">'+fmtMoney(r.total_cents)+'</td></tr>',6)+'</tbody></table></div></div>';
+  c.querySelectorAll('[data-view-po]').forEach(tr=>tr.onclick=()=>openPODetail(Number(tr.dataset.viewPo)));
+  makeChart('ov-sales','line',{labels:(sales.trend||[]).map(x=>shortDay(x.day)),datasets:[{label:'Sales',data:(sales.trend||[]).map(x=>Number(x.total_cents||0)/100),borderColor:'#0f766e',backgroundColor:'rgba(15,118,110,.12)',tension:.3}]});
+  makeChart('ov-inv','line',{labels:(inv.trend||[]).map(x=>shortDay(x.day)),datasets:[{label:'In',data:(inv.trend||[]).map(x=>Number(x.qty_in||0)),borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,.1)',tension:.3},{label:'Out',data:(inv.trend||[]).map(x=>Number(x.qty_out||0)),borderColor:'#dc2626',backgroundColor:'rgba(220,38,38,.08)',tension:.3}]});
+  makeChart('ov-pur','line',{labels:(pur.trend||[]).map(x=>shortDay(x.day)),datasets:[{label:'Spend',data:(pur.trend||[]).map(x=>Number(x.total_cents||0)/100),borderColor:'#7c3aed',backgroundColor:'rgba(124,58,237,.1)',tension:.3}]});
+  makeChart('ov-sales-status','doughnut',{labels:(sales.statuses||[]).map(x=>x.status),datasets:[{data:(sales.statuses||[]).map(x=>Number(x.count||0)),backgroundColor:['#0f766e','#2563eb','#d97706','#dc2626','#7c3aed','#64748b']}]},{scales:{}});
+  makeChart('ov-inv-types','doughnut',{labels:(inv.movementTypes||[]).map(x=>x.movement_type),datasets:[{data:(inv.movementTypes||[]).map(x=>Number(x.count||0)),backgroundColor:['#0f766e','#2563eb','#d97706','#dc2626','#7c3aed','#64748b','#0891b2','#65a30d']}]},{scales:{}});
+  makeChart('ov-pur-status','doughnut',{labels:(pur.statuses||[]).map(x=>x.status),datasets:[{data:(pur.statuses||[]).map(x=>Number(x.count||0)),backgroundColor:['#0f766e','#2563eb','#d97706','#dc2626','#7c3aed','#64748b']}]},{scales:{}});
+}
 function renderInventoryReport(c,d){
   const rows=d.movements||[], trend=d.trend||[], types=d.movementTypes||[], top=d.topProducts||[], stock=d.stock||[];
   const inTotal=rows.filter(r=>Number(r.quantity)>0).reduce((a,r)=>a+Number(r.quantity||0),0);
