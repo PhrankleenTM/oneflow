@@ -532,3 +532,4 @@ All sensitive actions audited: confirm, cancel, post, void, override, price/disc
 - **2026-11-29**: Fixed remaining reports custom filter selector ($.report-custom -> ('.report-custom')); verified no custom.forEach remains. R3 logged.
 - **2026-11-29**: Report charts legend/axis labels set to white for visibility. R3 logged.
 - **2026-11-29**: Reports chart labels white in dark mode only, muted in light mode. Reports Overview now aggregates Sales+Inventory+Purchase equally (summary stats, 3 trend charts, 3 status/type charts, recent activity tables). R3 logged.
+- **2026-11-29**: Reports Overview chart mix changed (approved): Sales Trend bar, Inventory Movement filled line, Purchase Spend line, Sales Status polarArea, Movement Types horizontal bar, Purchase Status polarArea; no chart type used more than twice. R3 logged.
